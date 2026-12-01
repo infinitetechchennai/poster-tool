@@ -32,6 +32,7 @@ import { DESIGN_STYLES, COLOR_PALETTES, IMAGE_DIMENSIONS } from '../utils/design
 import { exportService } from '../services/exportService';
 import { storageService } from '../services/storageService';
 import PostCard from '../components/PostCard';
+import ExcelBulkWorkflow from '../components/ExcelBulkWorkflow';
 
 export default function BulkGenerator({
   brand,
@@ -40,6 +41,7 @@ export default function BulkGenerator({
   onOpenInEditor,
   initialBulkText = ''
 }) {
+  const [bulkMode, setBulkMode] = useState('text'); // 'text' | 'excel'
   const [inputText, setInputText] = useState(initialBulkText || BULK_SAMPLE_TOPICS);
   const [isGenerating, setIsGenerating] = useState(false);
   const [progress, setProgress] = useState({ current: 0, total: 0, status: '', step: '' });
@@ -102,20 +104,18 @@ export default function BulkGenerator({
 
     // 1. Try Groq AI (Ultra-fast content + custom visual prompt)
     if (groqService.getApiKey()) {
-      try {
-        const groqRes = await groqService.generatePostAndImagePrompt(topicStr, brand, isLikelyHeadline);
-        if (groqRes.success && groqRes.data) {
-          content = groqRes.data;
-          if (generateAiImages && content.imagePrompt) {
-            content.imageUrl = pollinationsService.buildImageUrl(content.imagePrompt, 800, 1000);
-          }
+      const groqRes = await groqService.generatePostAndImagePrompt(topicStr, brand, isLikelyHeadline);
+      if (groqRes.success && groqRes.data && !groqRes.data.requires_clarification) {
+        content = groqRes.data;
+        if (generateAiImages && content.imagePrompt) {
+          content.imageUrl = pollinationsService.buildImageUrl(content.imagePrompt, 800, 1000);
         }
-      } catch (e) {
-        console.warn(`Groq generation failed for "${topicStr}":`, e);
+      } else {
+        throw new Error(groqRes.error || groqRes.data?.clarification_question || `Groq generation failed for "${topicStr}"`);
       }
     }
 
-    // 2. Try Ollama AI if enabled
+    // 2. Try Ollama AI if enabled (only when Groq is disabled)
     if (!content && appSettings?.ollamaEnabled) {
       try {
         const ollamaRes = await ollamaService.generateContent(
@@ -132,7 +132,7 @@ export default function BulkGenerator({
       }
     }
 
-    // 3. Fallback to built-in template generator
+    // 3. Offline fallback template generator (only when Groq is not configured)
     if (!content) {
       content = generatePostContent(topicStr, brand, index);
     }
@@ -142,7 +142,7 @@ export default function BulkGenerator({
       content.headlinePrefix = "";
     }
 
-    if (!content.cta || /^book\s+(your\s+|a\s+)?demo/i.test(content.cta)) {
+    if (content.source !== 'groq' && (!content.cta || /^book\s+(your\s+|a\s+)?demo/i.test(content.cta))) {
       content.cta = 'Explore More';
     }
 
@@ -529,6 +529,36 @@ export default function BulkGenerator({
 
   return (
     <div className="space-y-6 pb-12">
+      {/* Mode Switcher */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white rounded-2xl border border-slate-200/80 p-4 shadow-card">
+        <div className="flex items-center gap-2 text-sm font-bold text-slate-900">
+          <Layers className="w-4 h-4 text-teal-600" />
+          <span>Bulk Poster Studio</span>
+        </div>
+        <div className="flex items-center gap-1.5 bg-slate-100 p-1 rounded-xl">
+          <button
+            type="button"
+            onClick={() => setBulkMode('text')}
+            className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${bulkMode === 'text' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'}`}
+          >
+            Text Topics
+          </button>
+          <button
+            type="button"
+            data-testid="bulk-mode-excel-btn"
+            onClick={() => setBulkMode('excel')}
+            className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 ${bulkMode === 'excel' ? 'bg-teal-600 text-white shadow-xs' : 'text-slate-600 hover:text-slate-900'}`}
+          >
+            <FileSpreadsheet className="w-3.5 h-3.5" />
+            <span>Excel Keyword Bulk</span>
+          </button>
+        </div>
+      </div>
+
+      {bulkMode === 'excel' ? (
+        <ExcelBulkWorkflow brand={brand} onShowToast={onShowToast} />
+      ) : (
+      <>
       {/* Top Input Box & Batch Configuration */}
       <div className="bg-white rounded-2xl border border-slate-200/80 shadow-card p-6 sm:p-7">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-4">
@@ -1010,6 +1040,8 @@ export default function BulkGenerator({
             </div>
           </div>
         </div>
+      )}
+      </>
       )}
     </div>
   );

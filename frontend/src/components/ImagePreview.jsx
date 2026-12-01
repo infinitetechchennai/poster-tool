@@ -33,7 +33,7 @@ export default function ImagePreview({
   const [isAiGenerating, setIsAiGenerating] = useState(false);
   const [modalDataUrl, setModalDataUrl] = useState('');
 
-  const dim = IMAGE_DIMENSIONS[formatId] || IMAGE_DIMENSIONS['linkedin-square'];
+  const dim = IMAGE_DIMENSIONS[formatId] || IMAGE_DIMENSIONS['instagram-square'] || { width: 1080, height: 1080, aspect: '1:1', label: 'Instagram Square' };
 
   // Trigger render whenever any design or content prop changes or background image finishes loading
   useEffect(() => {

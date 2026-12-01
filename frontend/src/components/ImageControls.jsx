@@ -1,3 +1,4 @@
+import { backendApi } from '../services/backendApi';
 import React, { useState, useEffect } from 'react';
 import {
   Download,
@@ -10,7 +11,8 @@ import {
   ChevronDown,
   Image as ImageIcon,
   Eye,
-  EyeOff
+  EyeOff,
+  Upload
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { IMAGE_DIMENSIONS, DESIGN_STYLES, COLOR_PALETTES, BACKGROUND_PATTERNS } from '../utils/designTemplates';
@@ -109,7 +111,36 @@ export default function ImageControls({
   const [downloadMenuOpen, setDownloadMenuOpen] = useState(false);
   const [activeTab, setActiveTab] = useState('styles'); // 'styles' | 'formats' | 'colors' | 'backgrounds' | 'icons' | 'visuals'
   const [selectedFolderId, setSelectedFolderId] = useState('auto');
-  const [beforeAfterTarget, setBeforeAfterTarget] = useState('before'); // 'before' | 'after'
+  const [beforeAfterTarget, setBeforeAfterTarget] = useState('before');
+  const [isGeneratingAiImage, setIsGeneratingAiImage] = useState(false);
+
+  const handleGenerateLiveAiImage = async () => {
+    setIsGeneratingAiImage(true);
+    try {
+      const prompt = post.headline || post.title || 'modern enterprise technology abstract architecture';
+      onShowToast?.({ type: 'info', message: 'Synthesizing live background with FLUX AI...' });
+      const res = await backendApi.generateAiImage(prompt, styleId, formatId);
+      if (res && res.image_url) {
+        if (isBeforeAfter) {
+          if (beforeAfterTarget === 'before') {
+            onUpdateField?.('beforeImage', res.image_url);
+            onShowToast?.({ type: 'success', message: 'Applied AI visual to Before section!' });
+          } else {
+            onUpdateField?.('afterImage', res.image_url);
+            onShowToast?.({ type: 'success', message: 'Applied AI visual to After section!' });
+          }
+        } else {
+          onUpdateField?.('imageUrl', res.image_url);
+          onShowToast?.({ type: 'success', message: 'Applied fresh AI visual background!' });
+        }
+      }
+    } catch (err) {
+      console.error('AI image generation error:', err);
+      onShowToast?.({ type: 'error', message: err.message || 'Failed to generate AI visual' });
+    } finally {
+      setIsGeneratingAiImage(false);
+    }
+  }; // 'before' | 'after'
   const [styleCategory, setStyleCategory] = useState(() => {
     return selectedCategory === 'hiring' ? 'hiring' : 'all';
   });
@@ -248,7 +279,7 @@ export default function ImageControls({
             }`}
         >
           <Layout className="w-3.5 h-3.5" />
-          <span>Design Style (8)</span>
+          <span>Design Templates</span>
         </button>
 
         <button
@@ -316,93 +347,100 @@ export default function ImageControls({
       {/* 1. STYLES GRID */}
       {activeTab === 'styles' && (
         <div className="space-y-3">
-          {/* Category filter pills */}
-          <div className="flex items-center gap-1.5 overflow-x-auto pb-1 text-xs">
-            <button
-              type="button"
-              onClick={() => setStyleCategory('all')}
-              className={`px-3 py-1.5 rounded-full font-semibold transition-all shrink-0 ${styleCategory === 'all'
-                  ? 'bg-slate-900 text-white shadow-sm'
-                  : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                }`}
-            >
-              All Styles ({DESIGN_STYLES.length})
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setStyleCategory('hiring')}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full font-bold transition-all shrink-0 ${styleCategory === 'hiring'
-                  ? 'bg-teal-700 text-white shadow-sm ring-2 ring-teal-500/20'
-                  : 'bg-teal-50 text-teal-800 border border-teal-200 hover:bg-teal-100'
-                }`}
-            >
-              <span>💼 Hiring ({DESIGN_STYLES.filter(s => s.id.startsWith('hiring-') || s.category === 'hiring').length})</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setStyleCategory('product')}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full font-bold transition-all shrink-0 ${styleCategory === 'product'
-                  ? 'bg-amber-600 text-white shadow-sm ring-2 ring-amber-500/20'
-                  : 'bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100'
-                }`}
-            >
-              <span>🚀 Products ({DESIGN_STYLES.filter(s => s.id.startsWith('product-') || s.category === 'product').length})</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setStyleCategory('festival')}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full font-bold transition-all shrink-0 ${styleCategory === 'festival'
-                  ? 'bg-rose-600 text-white shadow-sm ring-2 ring-rose-500/20'
-                  : 'bg-rose-50 text-rose-800 border border-rose-200 hover:bg-rose-100'
-                }`}
-            >
-              <span>🎉 Festivals ({DESIGN_STYLES.filter(s => s.id.startsWith('festival-') || s.category === 'festival').length})</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setStyleCategory('common')}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full font-bold transition-all shrink-0 ${styleCategory === 'common'
-                  ? 'bg-blue-600 text-white shadow-sm ring-2 ring-blue-500/20'
-                  : 'bg-blue-50 text-blue-800 border border-blue-200 hover:bg-blue-100'
-                }`}
-            >
-              <span>💡 Common ({DESIGN_STYLES.filter(s => s.id.startsWith('common-') || s.category === 'knowledge').length})</span>
-            </button>
+          <div className="flex items-center justify-between pb-1">
+            <span className="text-xs font-bold text-slate-700 uppercase tracking-wider">
+              Select Design Template (Instagram Square 1080 × 1080)
+            </span>
+            <span className="text-[11px] font-semibold text-blue-700 bg-blue-50 px-2 py-0.5 rounded-md border border-blue-200">
+              3 Master Templates
+            </span>
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-            {DESIGN_STYLES.filter(st => {
-              if (styleCategory === 'hiring') return st.id.startsWith('hiring-') || st.category === 'hiring';
-              if (styleCategory === 'product') return st.id.startsWith('product-') || st.category === 'product';
-              if (styleCategory === 'festival') return st.id.startsWith('festival-') || st.category === 'festival';
-              if (styleCategory === 'common') return st.id.startsWith('common-') || st.category === 'knowledge';
-              return true;
-            }).map((st) => {
+          <div className="grid grid-cols-1 gap-3">
+            {DESIGN_STYLES.map((st) => {
               const isSelected = styleId === st.id;
-              return (
-                <button
-                  key={st.id}
-                  type="button"
-                  title={st.description}
-                  onClick={() => setStyleId(st.id)}
-                  className={`flex flex-col text-left p-3 rounded-xl border transition-all relative overflow-hidden group ${isSelected
-                      ? 'border-blue-600 ring-2 ring-blue-500/20 bg-blue-50/20 shadow-sm'
-                      : 'border-slate-200 hover:border-slate-300 bg-white hover:bg-slate-50'
-                    }`}
-                >
-                  {/* Visual miniature layout blueprint preview */}
-                  {renderStyleWireframe(st)}
+              const isOrange = st.id === 'signature-orange-1080';
+              const isHiringMaster = st.id === 'hiring-master-1080';
 
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold text-slate-800 line-clamp-1">{st.name}</span>
-                    {isSelected && <Check className="w-3.5 h-3.5 text-blue-600 shrink-0" />}
+              return (
+                <div
+                  key={st.id}
+                  onClick={() => setStyleId(st.id)}
+                  className={`flex items-start gap-4 p-4 rounded-xl border cursor-pointer transition-all shadow-sm relative overflow-hidden ${
+                    isSelected
+                      ? (isOrange ? 'border-orange-500 ring-2 ring-orange-500/20 bg-orange-50/40' : 'border-teal-600 ring-2 ring-teal-500/20 bg-teal-50/40')
+                      : 'border-slate-200 hover:border-slate-300 hover:bg-slate-50/60 bg-white'
+                  }`}
+                >
+                  {/* Visual wireframe thumbnail */}
+                  <div className={`w-20 h-20 rounded-lg bg-white border shadow-sm flex flex-col justify-between p-2 shrink-0 relative overflow-hidden ${
+                    isOrange ? 'border-orange-300' : 'border-teal-200'
+                  }`}>
+                    {isHiringMaster ? (
+                      <>
+                        <div className="absolute top-0 right-0 w-7 h-7 bg-teal-600" style={{ clipPath: 'polygon(0 0, 100% 0, 100% 100%)' }} />
+                        <div className="w-7 h-1.5 bg-orange-200 rounded-full" />
+                        <div className="space-y-0.5 z-10">
+                          <div className="w-8 h-1.5 bg-slate-900 rounded-sm" />
+                          <div className="w-5 h-1 bg-orange-500 rounded-sm" />
+                        </div>
+                        <div className="w-6 h-1.5 bg-teal-600 rounded-sm z-10" />
+                        <div className="absolute right-1.5 top-5 w-8 h-8 rounded-full border-2 border-orange-500 bg-slate-100" />
+                        <div className="w-full h-2 bg-teal-600 rounded-sm z-10" />
+                      </>
+                    ) : isOrange ? (
+                      <>
+                        <div className="w-5 h-1.5 bg-slate-800 rounded-sm" />
+                        <div className="space-y-0.5">
+                          <div className="w-6 h-1 bg-slate-400 rounded-sm" />
+                          <div className="w-7 h-1.5 bg-slate-800 rounded-sm" />
+                          <div className="w-8 h-1.5 bg-orange-500 rounded-sm" />
+                        </div>
+                        <div className="w-5 h-1.5 bg-orange-500 rounded-full" />
+                        {/* Circular preview frame */}
+                        <div className="absolute -right-3 top-3 w-12 h-12 rounded-full border-2 border-orange-500 bg-orange-100 flex items-center justify-center">
+                          <div className="w-9 h-9 rounded-full bg-slate-200" />
+                        </div>
+                      </>
+                    ) : (
+                      <>
+                        <div className="flex justify-between items-center">
+                          <div className="w-6 h-2 bg-slate-800 rounded-sm" />
+                          <div className="w-3 h-2 bg-teal-600 rounded-sm" />
+                        </div>
+                        <div className="w-8 h-1.5 bg-teal-600 rounded-sm" />
+                        <div className="space-y-1">
+                          <div className="w-10 h-1 bg-slate-300 rounded-sm" />
+                          <div className="w-9 h-1 bg-slate-300 rounded-sm" />
+                        </div>
+                        <div className="w-full h-2 bg-teal-600 rounded-sm" />
+                      </>
+                    )}
                   </div>
-                  <span className="text-[10px] text-slate-500 font-medium mt-0.5 line-clamp-1">{st.badge}</span>
-                </button>
+
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-center gap-2">
+                      <span className="text-sm font-bold text-slate-900">{st.name}</span>
+                      <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                        isOrange ? 'bg-orange-100 text-orange-800' : 'bg-teal-100 text-teal-800'
+                      }`}>
+                        {st.badge}
+                      </span>
+                    </div>
+                    <p className="text-xs text-slate-600 mt-1 leading-relaxed">{st.description}</p>
+                    <div className="flex items-center gap-3 mt-2 text-[11px] font-semibold text-slate-600">
+                      <span>✓ 1080 × 1080 px</span>
+                      <span>✓ {isHiringMaster ? 'Dedicated Hiring Master' : (isOrange ? 'Services Master' : 'Services Fixed Master')}</span>
+                      <span>✓ Dynamic Topic Visual</span>
+                    </div>
+                  </div>
+
+                  {isSelected ? (
+                    <Check className={`w-5 h-5 shrink-0 mt-1 ${isOrange ? 'text-orange-600' : 'text-teal-700'}`} />
+                  ) : (
+                    <div className="w-5 h-5 rounded-full border border-slate-300 shrink-0 mt-1" />
+                  )}
+                </div>
               );
             })}
           </div>
@@ -411,32 +449,37 @@ export default function ImageControls({
 
       {/* 2. FORMATS GRID */}
       {activeTab === 'formats' && (
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-          {Object.values(IMAGE_DIMENSIONS).map((fmt) => {
-            const isSelected = formatId === fmt.id;
-            return (
-              <button
-                key={fmt.id}
-                type="button"
-                onClick={() => setFormatId(fmt.id)}
-                className={`flex items-center justify-between p-3.5 rounded-xl border text-left transition-all ${isSelected
-                    ? 'border-blue-600 ring-2 ring-blue-500/20 bg-blue-50/30'
-                    : 'border-slate-200 hover:border-slate-300 bg-white hover:bg-slate-50'
-                  }`}
-              >
-                <div>
-                  <div className="flex items-center gap-2">
-                    <span className="text-xs font-bold text-slate-900">{fmt.label}</span>
-                    <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-slate-100 text-slate-600">
-                      {fmt.aspect}
-                    </span>
+        <div className="space-y-3">
+          <div className="flex items-center justify-between pb-1">
+            <span className="text-xs font-bold text-slate-700 uppercase tracking-wider">
+              Canvas Aspect Ratio & Dimensions
+            </span>
+            <span className="text-[11px] font-semibold text-teal-700 bg-teal-50 px-2 py-0.5 rounded-md border border-teal-200">
+              1080 × 1080 px Only
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 gap-2.5">
+            {Object.values(IMAGE_DIMENSIONS).map((fmt) => {
+              return (
+                <div
+                  key={fmt.id}
+                  className="flex items-center justify-between p-4 rounded-xl border border-teal-600 ring-2 ring-teal-500/20 bg-teal-50/30 text-left"
+                >
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <span className="text-sm font-bold text-slate-900">{fmt.label}</span>
+                      <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-teal-100 text-teal-800">
+                        {fmt.aspect}
+                      </span>
+                    </div>
+                    <p className="text-xs text-slate-600 mt-0.5">{fmt.description}</p>
                   </div>
-                  <p className="text-[11px] text-slate-400 mt-0.5">{fmt.description}</p>
+                  <Check className="w-5 h-5 text-teal-600 shrink-0" />
                 </div>
-                {isSelected && <Check className="w-4 h-4 text-blue-600 shrink-0" />}
-              </button>
-            );
-          })}
+              );
+            })}
+          </div>
         </div>
       )}
 
@@ -682,6 +725,37 @@ export default function ImageControls({
 
         return (
           <div className="space-y-4">
+            {/* Step 4: Live AI Visual Generator Card */}
+            <div className="p-3.5 bg-gradient-to-r from-blue-50/90 via-indigo-50/90 to-purple-50/90 rounded-xl border border-blue-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
+              <div>
+                <div className="flex items-center gap-2">
+                  <span className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
+                    <Sparkles className="w-3.5 h-3.5 text-blue-600" />
+                    <span>Live AI Visual Generator</span>
+                  </span>
+                  <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-blue-100 text-blue-800 border border-blue-200">
+                    FLUX.1 Schnell
+                  </span>
+                </div>
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  Generate a clean, high-resolution background tailored to your current topic.
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={isGeneratingAiImage}
+                onClick={handleGenerateLiveAiImage}
+                className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-2 text-white shrink-0 shadow-sm ${
+                  isGeneratingAiImage
+                    ? 'bg-slate-400 cursor-not-allowed'
+                    : 'bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 shadow-blue-500/20 active:scale-95'
+                }`}
+              >
+                <Sparkles className={`w-3.5 h-3.5 ${isGeneratingAiImage ? 'animate-spin' : ''}`} />
+                <span>{isGeneratingAiImage ? 'Generating AI Image...' : '✨ Generate AI Photo'}</span>
+              </button>
+            </div>
+
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
               <div>
                 <p className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
@@ -691,7 +765,40 @@ export default function ImageControls({
                   {currentImages.length} high-resolution photos indexed from your local folder.
                 </p>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 flex-wrap">
+                <label className="px-3 py-1.5 rounded-lg bg-teal-50 hover:bg-teal-100 text-teal-700 border border-teal-200 text-xs font-bold cursor-pointer transition-colors flex items-center gap-1.5">
+                  <Upload className="w-3.5 h-3.5" />
+                  <span>{post.uploadedImage ? 'Replace Uploaded Image' : 'Upload Custom Image'}</span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    data-testid="manual-image-upload-input"
+                    className="hidden"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      if (!file) return;
+                      if (!file.type.startsWith('image/')) {
+                        onShowToast?.({ type: 'error', message: 'Please select a valid image file.' });
+                        return;
+                      }
+                      const reader = new FileReader();
+                      reader.onload = (ev) => {
+                        const dataUrl = ev.target?.result;
+                        if (typeof dataUrl === 'string') {
+                          onUpdateField?.('uploadedImage', dataUrl);
+                          onUpdateField?.('imageUrl', dataUrl);
+                          onUpdateField?.('photoMatchStatus', 'manual');
+                          onUpdateField?.('imageX', 0);
+                          onUpdateField?.('imageY', 0);
+                          onUpdateField?.('imageScale', 1);
+                          onShowToast?.({ type: 'success', message: `Uploaded custom image: ${file.name}` });
+                        }
+                      };
+                      reader.readAsDataURL(file);
+                      e.target.value = '';
+                    }}
+                  />
+                </label>
                 {post.imageUrl && (
                   <button
                     type="button"
@@ -796,8 +903,15 @@ export default function ImageControls({
                           onShowToast?.({ type: 'info', message: `Applied to After section: ${img.name}` });
                         }
                       } else {
+                        onUpdateField?.('uploadedImage', null);
                         onUpdateField?.('imageUrl', img.url);
+                        onUpdateField?.('localFolder', currentFolder);
                         onUpdateField?.('localImageIndex', idx);
+                        onUpdateField?.('localTotalImages', currentImages.length);
+                        onUpdateField?.('photoMatchStatus', 'manual');
+                        onUpdateField?.('imageX', 0);
+                        onUpdateField?.('imageY', 0);
+                        onUpdateField?.('imageScale', 1);
                         onShowToast?.({ type: 'info', message: `Applied: ${img.name}` });
                       }
                     }}

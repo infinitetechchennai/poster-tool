@@ -10,6 +10,7 @@ import { pollinationsService } from './pollinationsService.js';
 const ACRONYMS = {
   ai: 'AI',
   ml: 'ML',
+  'ai/ml': 'AI/ML',
   api: 'API',
   saas: 'SaaS',
   b2b: 'B2B',
@@ -728,92 +729,131 @@ Follow ${companyName} for more insights and industry updates.`;
 }
 
 /**
- * Generates full post content package for initial creation
+ * Analyzes natural language briefs, strips procedural meta-instructions,
+ * and extracts the core subject, intent, and intended category.
  */
-export function generatePostContent(rawTopic, brandConfig = {}, variationIndex = 0) {
-  const lower = (rawTopic || '').toLowerCase();
+export function parseNaturalLanguageBrief(rawPrompt = '', explicitCategory = null) {
+  const raw = (rawPrompt || '').trim();
+  let category = explicitCategory || null;
+  const p = raw.toLowerCase();
 
-  // 1. SkyPro AI Calling Agent Flagship Poster (Only when explicitly requested by exact topic)
-  if (lower.includes('skypro') || lower.includes('calling agent')) {
-    const isCustomHeadline = rawTopic && rawTopic.trim().length > 15 && !rawTopic.includes('SkyPro AI Calling Agent: 50,000 Calls');
-    const headline = isCustomHeadline ? rawTopic.trim() : '50,000 Calls Every Morning. AI Can.';
+  // 1. Detect Category from Intent
+  if (/festival|festive|celebrat|diwali|deepavali|eid|christmas|new year|xmas|holiday|thanksgiving|pongal|sankranti|holi|onam|greetings|wishes/i.test(p)) {
+    category = 'festival';
+  } else if (/career roadmap|career ladder|career progression|progression from|junior developer to|junior to|senior to|principal architect|principal engineer|career path|stages|ladder/i.test(p)) {
+    category = 'career-roadmap';
+  } else if (/education|educational|internship|fellowship|bootcamp|campus|academy|student|cohort|batch|course|program|curriculum|learning program|admissions|training|workshop|mba|certification|degree|masterclass/i.test(p)) {
+    category = 'education';
+  } else if (/hiring|hire|we are hiring|we're hiring|we need|vacancy|vacancies|opening|open position|join our team|apply now|walk-in|job alert|recruitment|wanted|lead devops|engineer with|(senior|lead|principal|junior|staff|vp|head of)\s+(engineer|developer|architect|designer|manager|analyst)/i.test(p)) {
+    category = 'hiring';
+  } else if (/product launch|launch announcement|launch|platform|saas|app|software release|v2\.0|feature rollout|document intelligence|device|purifier|hardware|introducing/i.test(p)) {
+    category = 'product';
+  } else if (/services?|consulting|migration|managed service|solutions|audit|outsourcing|implementation|sla|modernization/i.test(p)) {
+    category = 'services';
+  } else if (/knowledge|thought leadership|explaining why|why enterprise|why leaders|how to|case study|best practices|whitepaper/i.test(p)) {
+    category = 'knowledge';
+  } else if (!category) {
+    category = 'knowledge';
+  }
 
-    if (isCustomHeadline) {
-      const matching = generateMatchingDescription(headline, brandConfig, variationIndex);
-      return {
-        topic: rawTopic,
-        formattedTopic: formatTopic(rawTopic),
-        categoryName: matching.categoryName,
-        headlinePrefix: "",
-        headline,
-        description: matching.description,
-        keyPoints: matching.keyPoints,
-        cta: matching.cta,
-        hashtags: matching.hashtags,
-        caption: matching.caption,
-        websiteUrl: brandConfig?.websiteUrl || '',
-        imageUrl: pollinationsService.buildImageUrl(
-          buildContextualImagePrompt(headline, matching.categoryName, rawTopic),
-          800,
-          1000
-        ),
-        source: 'template'
-      };
+  // 2. Sequential Stripping of Directives & Meta-Commands
+  let clean = raw.replace(/[\.\?!]+$/g, '').trim();
+
+  // Step A: Strip leading verbs and pronouns (check "an" before "a" with word boundary!)
+  clean = clean.replace(/^(please\s+)?(generate|create|make|design|build|write|post|publish|draft|promote|launch\s+announcement|launch|showcase|announce|introduce|we need|we are looking for|we are hiring|we're hiring|we're looking for)\s+(?:an\b|a\b)?\s*/i, '');
+  
+  // Step B: Strip category directive descriptors
+  clean = clean.replace(/^(hiring|recruitment|talent)\s+(poster|post|graphic|banner|flyer|announcement)?\s*(for|of|about)?\s*/i, '');
+  clean = clean.replace(/^(product launch|launch announcement|launch|announcement|product|software|platform|app)\s+(poster|post|graphic|banner|flyer|showcase|announcement)?\s*(for|of|about)?\s*/i, '');
+  clean = clean.replace(/^(knowledge-sharing|knowledge sharing|knowledge|thought leadership|educational?|learning)\s+(poster|post|graphic|banner|flyer|article|announcement)?\s*(for|about|on|showing|explaining)?\s*/i, '');
+  clean = clean.replace(/^(festival|festive|holiday|cultural)\s+(greeting\s+)?(poster|post|graphic|banner|flyer|wishes)?\s*(for|about|on)?\s*/i, '');
+  clean = clean.replace(/^(career roadmap|roadmap|career ladder|career progression)\s+(poster|post|graphic|banner|flyer)?\s*(for|about|on|showing|explaining)?\s*(for|about|on)?\s*/i, '');
+  clean = clean.replace(/^(poster|post|graphic|banner|flyer|announcement|greeting|roadmap)\s+(for|about|on|showing|explaining|with)?\s*/i, '');
+  
+  // Step C: Strip trailing directives, modifiers, and meta-requests
+  clean = clean.replace(/\s*(and\s+)?(verify|check|include|ensure)\s+(headline|skills|cta|content|subheadline|badges|metrics|salary).*$/i, '');
+  clean = clean.replace(/\s*with\s+(a\s+)?(warm\s+)?(corporate|professional|minimal|clean|festive)?\s*(message|tone|aesthetic|look|greeting|wishes)?\s*$/i, '');
+  clean = clean.replace(/^explaining\s+why\s+/i, 'Why ');
+  clean = clean.replace(/^explaining\s+how\s+/i, 'How ');
+  clean = clean.replace(/^(about\s+our|about\s+the|for\s+our|for\s+a\b|for\s+an\b|for\s+the|for\s+|our\s+|a\b|an\b|the\b)\s*/i, '');
+  clean = clean.replace(/^(?:a|an|the)\b\s+/i, '');
+  
+  // Step D: Trim punctuation and clean whitespace
+  clean = clean.replace(/^["'.,;: -]+|["'.,;: -]+$/g, '').trim();
+
+  const isAmbiguousOrEmpty = !clean || clean.length < 3 || /^(something|poster|company|post|our company|something professional|professional|a poster|a post|graphic|banner|flyer)$/i.test(clean);
+
+  if (isAmbiguousOrEmpty) {
+    let clarificationQuestion = "";
+    if (category === 'hiring') {
+      clarificationQuestion = "Which job position or role would you like to hire for? (e.g. Senior AI/ML Engineer, Lead DevOps Engineer)";
+    } else if (category === 'product') {
+      clarificationQuestion = "What product, platform, or feature would you like to launch or showcase?";
+    } else if (category === 'services') {
+      clarificationQuestion = "Which enterprise service or consulting offering would you like to promote?";
+    } else if (category === 'festival') {
+      clarificationQuestion = "Which festival or holiday celebration is this greeting for? (e.g. Diwali, New Year, Thanksgiving)";
+    } else if (category === 'education') {
+      clarificationQuestion = "What course, fellowship, or learning program would you like to announce?";
+    } else if (category === 'career-roadmap') {
+      clarificationQuestion = "Which role or engineering track should this career roadmap cover? (e.g. AI Engineer, DevOps Architect)";
+    } else if (/company|our company/i.test(raw)) {
+      clarificationQuestion = "What would you like the poster to promote? (e.g., Hiring, Product, Services, Knowledge, Festival, Education, or Career Roadmap)";
+    } else {
+      clarificationQuestion = "What type of poster would you like to create, and what topic should it focus on?";
     }
 
     return {
-      topic: rawTopic || 'AI Voice Agents for Enterprise Workflows',
-      formattedTopic: 'AI Voice Agents',
-      categoryName: 'AI Voice Agents',
-      headlinePrefix: "",
-      headline: '50,000 Calls Every Morning. AI Can.',
-      description: 'Automate customer calls, lead follow-ups, reminders and collections with AI Voice Agents. Turn every call into an opportunity.',
-      keyPoints: [
-        'More Calls: Never miss a customer',
-        'Faster Follow-ups: Turn leads into customers',
-        'Higher Conversions: Boost business growth',
-        'Multilingual: Connect with customers in their language'
-      ],
-      cta: 'Explore More',
-      hashtags: ['#VoiceAI', '#Automation', '#CustomerSuccess', '#AI'],
-      caption: `50,000 Calls Every Morning. AI Can.\n\nAutomate customer calls, lead follow-ups, reminders and collections with AI Voice Agents. Turn every call into an opportunity.\n\n✓ More Calls — Never miss a customer\n✓ Faster Follow-ups — Turn leads into customers\n✓ Higher Conversions — Boost business growth\n✓ Multilingual — Connect with customers in their language\n\n💬 Explore More at ${brandConfig?.websiteUrl || 'our website'}\n\n#VoiceAI #Automation #CustomerSuccess #AI`,
-      websiteUrl: brandConfig?.websiteUrl || '',
-      imageUrl: pollinationsService.buildImageUrl(
-        'sleek futuristic 3D white robot avatar wearing call center headset with microphone, glowing cyan visor eyes and smiling face, 3d render, modern tech aesthetic, clean studio lighting, high resolution, no text',
-        800,
-        1000
-      ),
-      source: 'template'
+      category,
+      cleanSubject: '',
+      interpretedIntent: `Prompt requires clarification: missing subject for ${category || 'general'} request.`,
+      missingInfo: ['Subject / focus of the poster is missing.'],
+      requiresClarification: true,
+      clarificationQuestion
     };
   }
 
-  if (lower.includes('data engineering') || lower.includes('masterclass')) {
+  return {
+    category,
+    cleanSubject: clean,
+    interpretedIntent: `B2B ${category} post for ${clean}`,
+    missingInfo: [],
+    requiresClarification: false,
+    clarificationQuestion: null
+  };
+}
+
+/**
+ * Generates full post content package for initial creation
+ */
+export function generatePostContent(rawTopic, brandConfig = {}, variationIndex = 0, explicitCategory = null) {
+  // Parse natural language brief & strip directive verbs
+  const parsed = parseNaturalLanguageBrief(rawTopic, explicitCategory);
+  const activeCategory = explicitCategory || parsed.category;
+
+  if (parsed.requiresClarification) {
     return {
       topic: rawTopic,
-      formattedTopic: 'Data Engineering',
-      categoryName: 'Masterclass',
-      headline: 'Data Engineering in 2026',
-      description: "Skills, Tools, Career Roadmap and What's Next",
-      keyPoints: [
-        'Modern Data Stack',
-        'Build Scalable Pipelines',
-        'Career Roadmap & Salary Trends',
-        'Top Hiring Skills & Tools'
-      ],
-      presenterName: 'by Shivank Agrawal',
-      presenterRole: 'Sr. V.P., Data Science at Scaler',
-      learnerCount: '2200+ Learners',
-      rating: '⭐ 4.9 Rating',
-      eventDate: '31st Oct, Sat',
-      eventTime: '5:00 – 7:30 PM',
-      cta: 'Reserve Your Free Masterclass Seat →',
-      hashtags: ['#DataEngineering', '#BigData', '#Scaler', '#Databricks', '#ApacheSpark'],
-      caption: `Data Engineering in 2026\n\nSkills, Tools, Career Roadmap and What's Next\n\nKey Takeaways:\n✓ Modern Data Stack\n✓ Build Scalable Pipelines\n✓ Career Roadmap & Salary Trends\n✓ Top Hiring Skills & Tools\n\n📅 31st Oct, Sat | 🕒 5:00 – 7:30 PM\nSpeaker: Shivank Agrawal (Sr. V.P., Data Science at Scaler)\n\nReserve your free seat today!`,
+      formattedTopic: rawTopic,
+      detected_category: activeCategory,
+      interpreted_intent: parsed.interpretedIntent,
+      extracted_subject: '',
+      missing_information: parsed.missingInfo,
+      requires_clarification: true,
+      clarification_question: parsed.clarificationQuestion,
+      headline: '',
+      description: '',
+      keyPoints: [],
+      cta: '',
+      hashtags: [],
+      caption: '',
+      category: activeCategory,
       source: 'template'
     };
   }
 
-  const topic = formatTopic(rawTopic);
+  const cleanSubject = parsed.cleanSubject;
+  const topic = formatTopic(cleanSubject);
   const seed = hashString(topic) + variationIndex;
 
   const headlinePrefixes = [
@@ -824,13 +864,37 @@ export function generatePostContent(rawTopic, brandConfig = {}, variationIndex =
     "How Modern Enterprises Scale with {Topic}"
   ];
 
-  const headline = headlinePrefixes[seed % headlinePrefixes.length].replace('{Topic}', topic);
+  let headline = "";
+  if (activeCategory === 'hiring') {
+    headline = (/hiring|we're/i.test(topic)) ? topic : `We're Hiring: ${topic}`;
+  } else if (activeCategory === 'festival') {
+    headline = (/diwali/i.test(topic)) ? "Wishing You a Prosperous Diwali" : `Warm Wishes for ${topic}`;
+  } else if (activeCategory === 'product') {
+    headline = `Introducing ${topic}`;
+  } else if (activeCategory === 'services') {
+    headline = `Enterprise Solutions for ${topic}`;
+  } else if (activeCategory === 'education') {
+    headline = `Master ${topic}: Practical Program`;
+  } else if (activeCategory === 'career-roadmap') {
+    headline = topic.toLowerCase().includes('roadmap') ? topic : `${topic} Career Roadmap`;
+  } else {
+    headline = (topic.toLowerCase().startsWith('why ') || topic.toLowerCase().startsWith('how '))
+      ? topic
+      : headlinePrefixes[seed % headlinePrefixes.length].replace('{Topic}', topic);
+  }
+
   const matching = generateMatchingDescription(headline, brandConfig, variationIndex);
-  const smartCat = generateSmartCategoryContent(rawTopic || headline, 'hiring', brandConfig, variationIndex);
+  const smartCat = generateSmartCategoryContent(cleanSubject || headline, activeCategory, brandConfig, variationIndex);
 
   return {
-    topic: rawTopic,
+    topic: cleanSubject,
     formattedTopic: topic,
+    detected_category: activeCategory,
+    interpreted_intent: parsed.interpretedIntent,
+    extracted_subject: cleanSubject,
+    missing_information: parsed.missingInfo,
+    requires_clarification: false,
+    clarification_question: null,
     categoryName: matching.categoryName,
     headline,
     description: matching.description,
@@ -839,7 +903,8 @@ export function generatePostContent(rawTopic, brandConfig = {}, variationIndex =
     hashtags: matching.hashtags,
     caption: matching.caption,
     source: 'template',
-    ...smartCat
+    ...smartCat,
+    category: activeCategory
   };
 }
 
@@ -852,12 +917,12 @@ export const SMART_CATEGORY_DOMAINS = {
     roles: ['Cloud & DevOps Engineer', 'Senior Cloud Architect', 'Site Reliability Engineer (SRE)', 'Platform Engineer', 'Infrastructure Lead'],
     techStack: ['AWS', 'Terraform', 'Kubernetes', 'Docker', 'Python', 'Linux', 'Git', 'CI/CD', 'Helm', 'Ansible', 'Prometheus', 'Grafana'],
     requirements: [
-      'Architect, configure, and maintain resilient multi-region AWS/GCP cloud environments with 99.99% uptime.',
+      'Architect, configure, and maintain resilient multi-region AWS/GCP cloud environments for high availability.',
       'Implement and optimize automated CI/CD deployment pipelines using GitHub Actions, ArgoCD, and Docker.',
       'Manage production Kubernetes clusters, Helm charts, and containerized microservice orchestrations.',
       'Automate Infrastructure as Code (IaC) using reusable Terraform modules and Ansible playbooks.',
       'Monitor system health, SLOs/SLAs, and alert responses using Prometheus, Grafana, and Datadog.',
-      'Lead FinOps initiatives to reduce cloud infrastructure costs by 30%+ while eliminating single points of failure.'
+      'Lead FinOps initiatives to optimize cloud infrastructure costs while eliminating single points of failure.'
     ],
     deliverables: [
       'Multi-Region Cloud Architecture & VPC Design',
@@ -872,10 +937,10 @@ export const SMART_CATEGORY_DOMAINS = {
       'Automated Disaster Recovery & Failover Playbooks'
     ],
     productFeatures: [
-      { icon: 'rocket', title: 'One-Click Cloud Provisioning', desc: 'Deploy entire secure multi-cloud environments in under 3 minutes with automated IaC compliance.' },
-      { icon: 'shield', title: 'Autonomous Guardrails & IAM', desc: 'Continuously enforce SOC2, HIPAA, and least-privilege security policies without manual reviews.' },
-      { icon: 'chart', title: 'AI FinOps Cost Engine', desc: 'Predictive rightsizing and spot instance management that slashes monthly cloud bills by 35-50%.' },
-      { icon: 'gear', title: 'Self-Healing Kubernetes Fleet', desc: 'Automated node recovery, intelligent traffic rerouting, and zero-downtime rolling upgrades.' }
+      { icon: 'rocket', title: 'Streamlined Cloud Provisioning', desc: 'Deploy secure multi-cloud environments with automated Infrastructure as Code workflows.' },
+      { icon: 'shield', title: 'Autonomous Guardrails & IAM', desc: 'Continuously enforce security and least-privilege access policies across cloud resources.' },
+      { icon: 'chart', title: 'AI FinOps Cost Engine', desc: 'Predictive rightsizing and spot instance management to help optimize monthly cloud spend.' },
+      { icon: 'gear', title: 'Self-Healing Kubernetes Fleet', desc: 'Automated node recovery, intelligent traffic rerouting, and rolling upgrades.' }
     ],
     stages: [
       { stage: 1, role: 'Junior Cloud Associate', years: '0 - 1 yr', skills: 'Linux, Bash, Git, AWS Practitioner, Networking', desc: 'Provision cloud VMs, configure VPC subnets, and monitor basic system health metrics.' },
@@ -912,10 +977,10 @@ export const SMART_CATEGORY_DOMAINS = {
       'End-to-End MLOps & Experiment Tracking Pipelines'
     ],
     productFeatures: [
-      { icon: 'rocket', title: 'Autonomous Agentic Workflows', desc: 'Deploy multi-agent systems that reason, call APIs, and execute complex business logic autonomously.' },
-      { icon: 'shield', title: 'Zero-Retention Enterprise Privacy', desc: 'Strict zero-data-retention inference with automated PII sanitization and SOC2 compliance.' },
-      { icon: 'chart', title: 'Real-Time Semantic Analytics', desc: 'Turn millions of unstructured customer interactions into actionable insights and trend clusters.' },
-      { icon: 'gear', title: 'Sub-10ms Hybrid Vector Search', desc: 'Query dense vector embeddings and sparse lexical indices simultaneously with instant recall.' }
+      { icon: 'rocket', title: 'Autonomous Agentic Workflows', desc: 'Deploy multi-agent systems that reason, call APIs, and execute business workflows.' },
+      { icon: 'shield', title: 'Enterprise Privacy Controls', desc: 'Privacy-conscious inference with configurable data handling and PII sanitization.' },
+      { icon: 'chart', title: 'Real-Time Semantic Analytics', desc: 'Turn unstructured customer interactions into actionable insights and trend clusters.' },
+      { icon: 'gear', title: 'Hybrid Vector Search', desc: 'Query dense vector embeddings and sparse lexical indices simultaneously for high recall.' }
     ],
     stages: [
       { stage: 1, role: 'Junior AI / Python Developer', years: '0 - 1 yr', skills: 'Python, NumPy, Pandas, SQL, Linear Algebra, Math', desc: 'Perform exploratory data analysis, clean unstructured datasets, and write baseline ML models.' },
@@ -1088,6 +1153,98 @@ export const SMART_CATEGORY_DOMAINS = {
       { stage: 6, role: 'Chief Marketing Officer (CMO)', years: '12+ yrs', skills: 'Executive Leadership, Enterprise Strategy, Board Reporting', desc: 'Steer corporate brand legacy, define global marketing investments, and report directly to CEO.' }
     ],
     hashtags: ['#Marketing', '#GrowthHacking', '#SEO', '#DigitalMarketing', '#PerformanceMarketing', '#B2B']
+  },
+
+  cybersecurity: {
+    roles: ['Cybersecurity Engineer', 'Information Security Lead', 'SOC Analyst', 'Penetration Tester', 'Chief Information Security Officer (CISO)'],
+    techStack: ['SIEM', 'CrowdStrike', 'Wireshark', 'Splunk', 'Kali Linux', 'Burp Suite', 'Zero-Trust', 'AWS GuardDuty', 'ISO 27001', 'SOC2', 'Firewalls', 'EDR'],
+    requirements: [
+      'Design, enforce, and audit zero-trust security postures across hybrid cloud environments.',
+      'Conduct regular penetration testing, red-team simulations, and dynamic vulnerability assessments.',
+      'Monitor, investigate, and remediate real-time security alerts and incident tickets in 24/7 SOC.',
+      'Ensure strict regulatory compliance with SOC2 Type II, ISO 27001, GDPR, and HIPAA frameworks.',
+      'Deploy identity management (IAM), multi-factor authentication, and end-to-end data encryption.',
+      'Develop incident response playbooks and deliver enterprise threat mitigation training.'
+    ],
+    deliverables: [
+      'Threat Detection & Vulnerability Assessment',
+      'Zero-Trust Architecture & IAM Governance',
+      'Penetration Testing & Code Security Audits',
+      '24/7 Security Operations Center (SOC) Monitoring',
+      'Incident Response & Forensic Threat Containment',
+      'Regulatory Compliance & ISO 27001 Certification',
+      'Cloud Security Posture Management (CSPM)'
+    ],
+    hashtags: ['#Cybersecurity', '#InfoSec', '#ZeroTrust', '#SOC2', '#CloudSecurity', '#DataProtection']
+  },
+
+  mobile_apps: {
+    roles: ['Mobile App Developer', 'Senior iOS Engineer', 'Senior Android Developer', 'Flutter Lead', 'Mobile Platform Architect'],
+    techStack: ['Swift', 'Kotlin', 'Flutter', 'React Native', 'SwiftUI', 'Jetpack Compose', 'GraphQL', 'Firebase', 'SQLite', 'Fastlane', 'TestFlight'],
+    requirements: [
+      'Engineer beautiful, responsive, and ultra-smooth mobile apps for iOS and Android platforms.',
+      'Build scalable offline-first local storage and synchronization engines using SQLite and Room.',
+      'Integrate seamless biometric authentication, secure in-app payments, and push notifications.',
+      'Optimize app startup times, memory consumption, and frame rendering to guaranteed 60fps.',
+      'Automate CI/CD build distributions, test pipelines, and App Store submission workflows.',
+      'Maintain rigorous unit, integration, and UI snapshot testing with high test coverage.'
+    ],
+    deliverables: [
+      'Custom iOS & Android Native App Development',
+      'Cross-Platform Flutter & React Native Solutions',
+      'Intuitive Mobile UX/UI Prototyping & Design',
+      'Secure Cloud API & Real-Time Data Sync',
+      'In-App Payment Gateway & Biometric Security',
+      'App Store Optimization (ASO) & Release Management',
+      'Ongoing App Maintenance, Bug Fixes & Updates'
+    ],
+    hashtags: ['#MobileApp', '#iOSDev', '#AndroidDev', '#Flutter', '#ReactNative', '#AppDevelopment']
+  },
+
+  custom_software: {
+    roles: ['Software Engineer', 'Senior Full Stack Developer', 'Lead Software Architect', 'Solutions Engineer', 'Engineering Manager'],
+    techStack: ['TypeScript', 'Python', 'Node.js', 'PostgreSQL', 'Docker', 'React', 'AWS', 'Redis', 'gRPC', 'GraphQL', 'Microservices', 'Git'],
+    requirements: [
+      'Design and engineer tailor-made enterprise software systems engineered for rapid business scale.',
+      'Architect resilient microservices and distributed event streams handling critical business workflows.',
+      'Design clean, extensible database schemas and high-throughput transactional storage layers.',
+      'Build responsive, intuitive administrative dashboards and customer-facing web interfaces.',
+      'Implement robust automated test suites, CI/CD deployment pipelines, and observability.',
+      'Collaborate directly with stakeholders to translate business requirements into technical deliverables.'
+    ],
+    deliverables: [
+      'Tailored Enterprise Software Architecture',
+      'Scalable Microservices & Custom REST/gRPC APIs',
+      'Cloud-Native Web Application Engineering',
+      'High-Performance Relational Database Modeling',
+      'Legacy Modernization & Cloud Infrastructure Migration',
+      'Automated QA, CI/CD & Continuous Deployment',
+      'Dedicated Technical Support & SLA Guarantees'
+    ],
+    hashtags: ['#SoftwareDevelopment', '#CustomSoftware', '#EnterpriseTech', '#WebDevelopment', '#FullStack', '#Engineering']
+  },
+
+  data_analytics: {
+    roles: ['Data Analytics Consultant', 'BI Engineer', 'Data Engineer', 'Analytics Architect', 'Head of Business Intelligence'],
+    techStack: ['Python', 'SQL', 'Snowflake', 'BigQuery', 'dbt', 'Tableau', 'Power BI', 'Apache Airflow', 'Kafka', 'Pandas', 'Looker', 'PostgreSQL'],
+    requirements: [
+      'Design and maintain scalable real-time ETL/ELT pipelines and centralized data warehouses.',
+      'Build executive-ready dashboards, KPI tracking visualizations, and self-serve reporting suites.',
+      'Perform advanced statistical analysis and cohort modeling to surface high-impact growth insights.',
+      'Implement data quality validation, cataloging, and automated reconciliation rules.',
+      'Collaborate with business leaders to align analytics definitions with strategic KPIs.',
+      'Optimize complex SQL transformations for sub-second query performance and minimal cloud costs.'
+    ],
+    deliverables: [
+      'Interactive Business Intelligence Dashboards',
+      'Real-Time ETL & ELT Data Pipeline Engineering',
+      'Predictive Analytics & Trend Forecasting Models',
+      'Enterprise Data Warehousing (Snowflake / BigQuery)',
+      'Customer Retention & Conversion Funnel Analytics',
+      'Self-Serve Reporting & Automated KPI Monitoring',
+      'Data Governance, Privacy & Quality Validation'
+    ],
+    hashtags: ['#DataAnalytics', '#BusinessIntelligence', '#BigData', '#PowerBI', '#DataEngineering', '#DataScience']
   }
 };
 
@@ -1097,32 +1254,52 @@ export const SMART_CATEGORY_DOMAINS = {
 export function detectRoleAndDomain(rawHeadline) {
   const text = (rawHeadline || '').toLowerCase();
 
-  // 1. Check Cloud / DevOps / SRE
+  // 1. Check Cybersecurity / InfoSec / SOC
+  if (text.includes('cyber') || text.includes('security') || text.includes('infosec') || text.includes('soc') || text.includes('penetration') || text.includes('threat') || text.includes('zero-trust')) {
+    return 'cybersecurity';
+  }
+
+  // 2. Check Mobile Apps (iOS, Android, Flutter, React Native)
+  if (text.includes('mobile') || text.includes('app dev') || text.includes('ios') || text.includes('android') || text.includes('flutter') || text.includes('react native')) {
+    return 'mobile_apps';
+  }
+
+  // 3. Check Data Analytics / BI / Big Data
+  if (text.includes('data analytic') || text.includes('analytics') || text.includes('business intelligence') || text.includes('power bi') || text.includes('tableau') || text.includes('snowflake') || text.includes('bigquery') || text.includes('dashboard')) {
+    return 'data_analytics';
+  }
+
+  // 4. Check Custom Software / Systems Development
+  if (text.includes('custom software') || text.includes('software development') || text.includes('software engineer') || text.includes('enterprise software') || text.includes('full stack development')) {
+    return 'custom_software';
+  }
+
+  // 5. Check Cloud / DevOps / SRE
   if (text.includes('cloud') || text.includes('devops') || text.includes('sre') || text.includes('kubernetes') || text.includes('aws') || text.includes('azure') || text.includes('terraform') || text.includes('docker') || text.includes('platform engineer') || text.includes('infrastructure')) {
     return 'cloud_devops';
   }
 
-  // 2. Check AI / Machine Learning / Data Science
+  // 6. Check AI / Machine Learning / Data Science
   if (text.includes('ai') || text.includes('artificial intelligence') || text.includes('machine learning') || text.includes('ml') || text.includes('llm') || text.includes('generative') || text.includes('genai') || text.includes('deep learning') || text.includes('data science') || text.includes('data scientist')) {
     return 'ai_ml';
   }
 
-  // 3. Check Graphic Design / Creative Agency
+  // 7. Check Graphic Design / Creative Agency
   if (text.includes('graphic design') || text.includes('creative agency') || text.includes('branding') || text.includes('logo') || text.includes('illustration') || text.includes('photoshop') || text.includes('brochure') || text.includes('banner')) {
     return 'graphic_design';
   }
 
-  // 4. Check Frontend / UI / React
-  if (text.includes('frontend') || text.includes('front-end') || text.includes('react') || text.includes('next.js') || text.includes('nextjs') || text.includes('ui developer') || text.includes('vue') || text.includes('angular') || text.includes('web developer')) {
+  // 8. Check Frontend / UI / React
+  if (text.includes('frontend') || text.includes('front-end') || text.includes('react') || text.includes('next.js') || text.includes('nextjs') || text.includes('ui developer') || text.includes('vue') || text.includes('angular') || text.includes('web developer') || text.includes('web dev')) {
     return 'frontend';
   }
 
-  // 5. Check Backend / API / Golang / Java
+  // 9. Check Backend / API / Golang / Java
   if (text.includes('backend') || text.includes('back-end') || text.includes('golang') || text.includes('microservice') || text.includes('api engineer') || text.includes('java') || text.includes('spring boot') || text.includes('system design')) {
     return 'backend';
   }
 
-  // 6. Check Marketing / Growth / SEO
+  // 10. Check Marketing / Growth / SEO
   if (text.includes('market') || text.includes('growth') || text.includes('seo') || text.includes('ad agency') || text.includes('social media') || text.includes('demand gen')) {
     return 'marketing_growth';
   }
@@ -1141,11 +1318,15 @@ export function extractCleanRole(headline) {
   let clean = headline.trim();
 
   // Strip common prompt wrappers
-  clean = clean.replace(/^(we are|we're)\s+hiring\s*[:\-]?\s*/i, '');
-  clean = clean.replace(/^hiring\s*[:\-]?\s*/i, '');
+  clean = clean.replace(/^(we are|we're)\s+hiring\s+(an?|our)?\s*[:\-]?\s*/i, '');
+  clean = clean.replace(/^hiring\s+(an?|our)?\s*[:\-]?\s*/i, '');
   clean = clean.replace(/^looking\s+for\s+(an?|our)?\s*/i, '');
   clean = clean.replace(/^join\s+(our\s+team\s+as\s+an?|us\s+as\s+an?)\s*/i, '');
   clean = clean.replace(/^wanted\s*[:\-]?\s*/i, '');
+
+  // Strip trailing salary or experience clauses
+  clean = clean.replace(/\s+with\s+(?:₹|\$|INR\s*|USD\s*)?\s*\d+.*(?:lpa|k|lakhs?|lac|salary|exp|years?).*$/i, '');
+  clean = clean.replace(/\s+salary\s*[:\-]?\s*(?:₹|\$|INR\s*|USD\s*)?\s*\d+.*$/i, '');
 
   // Strip trailing parentheticals if they are tech stacks e.g. "(AWS & Kubernetes)"
   clean = clean.replace(/\s*\([^)]{3,40}\)\s*$/, '');
@@ -1162,29 +1343,75 @@ export function extractCleanRole(headline) {
  * based directly on the provided headline.
  */
 export function generateSmartCategoryContent(headline = '', category = 'hiring', brandConfig = {}, variationOffset = 0, styleId = '') {
+  // Check if this is a festival / celebration post (strict isolation: never treat tech/hiring as festival)
+  const isExplicitTechOrHiring = /hiring|we are hiring|we're hiring|developer|engineer|architect|intern|fresher|devops|designer|manager|lead|enterprise|cloud|kubernetes|docker|python|saas|api|ai-first|scale/i.test(headline);
+  const isFestivalTopic = /festival|diwali|deepavali|pongal|sankranti|christmas|xmas|new year|eid|holiday|thanksgiving|holi|onam/i.test(headline);
+  const isFestival = (category === 'festival' && !isExplicitTechOrHiring) || isFestivalTopic;
+
+  if (isFestival) {
+    const isDiwali = /diwali|deepavali/i.test(headline);
+    const isPongal = /pongal|sankranti/i.test(headline);
+    const isNewYear = /new year/i.test(headline);
+    const isChristmas = /christmas|xmas/i.test(headline);
+    const isEid = /eid/i.test(headline);
+
+    let festiveTitle = headline.trim() || 'Festive Greetings & Celebrations';
+    let festiveWishes = 'Wishing you and your loved ones abundant joy, peace, prosperity, and continued success.';
+
+    if (isDiwali) {
+      festiveTitle = 'Happy Diwali: Festival of Lights';
+      festiveWishes = 'May the divine glow of Diwali illuminate your journey with boundless joy, prosperity, and thriving health.';
+    } else if (isPongal) {
+      festiveTitle = 'Happy Pongal & Makar Sankranti';
+      festiveWishes = 'May this auspicious harvest festival bring sweet moments, rich abundance, and bright new beginnings.';
+    } else if (isNewYear) {
+      festiveTitle = 'Happy New Year: New Horizons & Growth';
+      festiveWishes = 'Wishing you a magnificent year ahead filled with innovation, breakthrough achievements, and lasting success.';
+    } else if (isChristmas) {
+      festiveTitle = 'Merry Christmas & Season Cheer';
+      festiveWishes = 'Warmest wishes for a joyous holiday season filled with peace, gratitude, and heartwarming moments.';
+    } else if (isEid) {
+      festiveTitle = 'Eid Mubarak: Peace, Joy & Harmony';
+      festiveWishes = 'May this blessed occasion bring immense happiness, harmony, and prosperity to you and your family.';
+    }
+
+    return {
+      category: 'festival',
+      headline: festiveTitle,
+      headlinePrefix: 'FESTIVE CELEBRATION',
+      role: null,
+      roleTitle: null,
+      experience: null,
+      salary: null,
+      fresherSalary: null,
+      location: null,
+      techStack: [],
+      requirements: [],
+      tagline: festiveWishes,
+      description: festiveWishes,
+      keyPoints: [
+        `Joy, Peace & Festive Prosperity`,
+        'Celebrating Shared Milestones Together',
+        brandConfig.companyName ? `Warm Wishes from Team ${brandConfig.companyName}` : 'Warm Wishes from Our Team',
+        'New Opportunities & Brighter Horizons'
+      ],
+      cta: brandConfig.websiteUrl ? `Celebrate with Us → ${brandConfig.websiteUrl}` : 'Celebrate with Us',
+      websiteUrl: brandConfig.websiteUrl || ''
+    };
+  }
+
   const domainKey = detectRoleAndDomain(headline);
   const domain = SMART_CATEGORY_DOMAINS[domainKey] || SMART_CATEGORY_DOMAINS.cloud_devops;
   const cleanRole = extractCleanRole(headline);
   const headlineLower = (headline || '').toLowerCase();
 
-  // 1. Detect Seniority from Headline
-  let experience = '3 - 5 Years';
-  let salary = '₹12 - 18 LPA';
-  let fresherSalary = '₹5 - 7 LPA';
+  // 1. Detect explicit salary & experience ONLY if present in user input (never invent!)
+  const salaryMatch = headline.match(/(?:₹|\$|INR\s*|USD\s*)?\s*\d+(?:\.\d+)?\s*(?:-\s*\d+(?:\.\d+)?\s*)?(?:LPA|k|K|lakhs?|lac|L|per\s+annum)/i);
+  const salary = salaryMatch ? salaryMatch[0].trim() : null;
 
-  if (headlineLower.includes('lead') || headlineLower.includes('principal') || headlineLower.includes('staff') || headlineLower.includes('architect') || headlineLower.includes('director') || headlineLower.includes('head') || headlineLower.includes('vp')) {
-    experience = '7 - 10+ Years';
-    salary = '₹30 - 45 LPA';
-    fresherSalary = 'Not Applicable (Senior Only)';
-  } else if (headlineLower.includes('senior') || headlineLower.includes('sr.') || headlineLower.includes('sr ')) {
-    experience = '5 - 8 Years';
-    salary = '₹20 - 30 LPA';
-    fresherSalary = '₹6 - 8 LPA';
-  } else if (headlineLower.includes('junior') || headlineLower.includes('jr.') || headlineLower.includes('jr ') || headlineLower.includes('associate') || headlineLower.includes('intern') || headlineLower.includes('fresher') || headlineLower.includes('entry')) {
-    experience = '0 - 2 Years';
-    salary = '₹6 - 10 LPA';
-    fresherSalary = '₹4 - 6 LPA';
-  }
+  const expMatch = headline.match(/\d+(?:\s*-\s*\d+|\+)?\s*(?:years?|yrs?)(?:\s*exp(?:erience)?)?/i);
+  const experience = expMatch ? expMatch[0].trim() : null;
+  const fresherSalary = null;
 
   // 2. Synthesize Role-tailored Tech Stack
   let techStack = [...domain.techStack];
@@ -1221,7 +1448,7 @@ export function generateSmartCategoryContent(headline = '', category = 'hiring',
   else if (domainKey === 'cloud_devops') serviceName = 'Cloud Architecture & DevOps Services';
   else if (domainKey === 'ai_ml') serviceName = 'Enterprise AI & Machine Learning Services';
 
-  const productName = `${cleanRole.split(/\s+/)[0] || 'Enterprise'} Platform`;
+  const productName = null;
   const tagline = `Scalable, production-ready solutions engineered to elevate your ${cleanRole.toLowerCase()} capabilities.`;
 
   return {
@@ -1230,9 +1457,9 @@ export function generateSmartCategoryContent(headline = '', category = 'hiring',
     experience,
     salary,
     fresherSalary,
-    location: 'Bengaluru / Remote',
-    jobType: 'Full-Time | Immediate Joiner',
-    employmentType: 'Full-Time | Immediate Joiner',
+    location: null,
+    jobType: null,
+    employmentType: null,
     techStack,
     requirements,
     deliverables,
@@ -1241,11 +1468,11 @@ export function generateSmartCategoryContent(headline = '', category = 'hiring',
     serviceName,
     productName,
     tagline,
-    phone: brandConfig.phone || '+91 98765 43210',
-    months: '6 Months Intensive',
+    phone: brandConfig.phone || null,
+    months: 'Cohort Program',
     kicker: `${cleanRole.toUpperCase()} PROGRAM`,
-    status: 'Applications Open • 2026 Batch',
-    badge: 'Cohort Open'
+    status: 'Applications Open',
+    badge: 'Open'
   };
 }
 

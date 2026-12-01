@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import {
   Edit3,
+  Mail,
   RefreshCw,
   Plus,
   Trash2,
@@ -28,6 +29,7 @@ import {
 } from 'lucide-react';
 import { exportService } from '../services/exportService';
 import { pickImageForTopic } from '../utils/localAiImages';
+import { deriveSignatureSectionHeading } from '../services/renderers/signatureMarketingRenderer';
 
 const DEFAULT_CAREER_STAGES = [
   {
@@ -123,13 +125,14 @@ export default function ContentEditor({
   isRegenerating,
   onShowToast,
   selectedCategory = 'hiring',
-  styleId = ''
+  styleId = '',
+  brand = null
 }) {
   const [copiedCaption, setCopiedCaption] = useState(false);
   const [headlineInput, setHeadlineInput] = useState(post?.headline || '');
   const [isTyping, setIsTyping] = useState(false);
   const [statusMessage, setStatusMessage] = useState(null);
-  const [autoSyncContent, setAutoSyncContent] = useState(true);
+  const [autoSyncContent, setAutoSyncContent] = useState(false);
   const [newTechInput, setNewTechInput] = useState('');
   const [activeStageIndex, setActiveStageIndex] = useState(0);
   const debounceTimerRef = useRef(null);
@@ -151,19 +154,23 @@ export default function ContentEditor({
   if (!post) return null;
 
   // Template-driven, mutually-exclusive category mode detection
-  // The concrete selected template (styleId) ALWAYS takes primary precedence!
-  const isHiring = Boolean(styleId?.startsWith('hiring-') || selectedCategory === 'hiring' || post?.category === 'hiring');
-  const isProduct = !isHiring && Boolean(styleId?.startsWith('product-') || selectedCategory === 'product' || post?.category === 'product');
-  const isFestival = !isHiring && !isProduct && Boolean(styleId?.startsWith('festival-') || selectedCategory === 'festival' || post?.category === 'festival');
-  const isCommon = !isHiring && !isProduct && !isFestival;
+  // The concrete selected template (styleId) ALWAYS takes primary precedence for Hiring vs Services!
+  const activeCategory = selectedCategory || post?.category;
+  const isHiringTemplate = Boolean(styleId === 'hiring-master-1080' || styleId?.startsWith('hiring-'));
+  const isServicesTemplate = Boolean(styleId === 'services-fixed-1080' || styleId === 'signature-orange-1080' || styleId?.startsWith('services-'));
+  const isFestival = !isHiringTemplate && Boolean(activeCategory === 'festival' || styleId?.startsWith('festival-') || /festival|diwali|deepavali|pongal|christmas|new year|eid/i.test(post?.headline || ''));
+  const isProduct = !isFestival && !isHiringTemplate && Boolean(activeCategory === 'product' || styleId?.startsWith('product-'));
+  const isHiring = !isFestival && !isProduct && !isServicesTemplate && Boolean(isHiringTemplate || activeCategory === 'hiring');
+  const isService = !isFestival && !isProduct && !isHiring && Boolean(activeCategory === 'services' || isServicesTemplate);
+  const isRoadmap = !isFestival && !isProduct && !isHiring && !isService && Boolean(activeCategory === 'career-roadmap' || styleId?.startsWith('career-'));
+  const isEducation = !isFestival && !isProduct && !isHiring && !isService && Boolean(activeCategory === 'education' || styleId?.startsWith('education-'));
+  const isCommon = !isFestival && !isProduct && !isHiring && !isService && !isRoadmap && !isEducation;
   const isBeforeAfter = Boolean(
     (styleId >= 'common-21' && styleId <= 'common-30') ||
     styleId?.includes('before-after')
   );
-  const isRoadmap = false;
-  const isEducation = false;
-  const isService = false;
   const isGeneral = isCommon;
+  const isGroqPost = Boolean(post?.source === 'groq' || post?.isGroqGenerated || post?.groqGenerated);
 
   // Word count helper for description
   const descWords = (post.description || '')
@@ -294,22 +301,46 @@ export default function ContentEditor({
     onUpdateField('keyPoints', updated);
   };
 
-  // --- Tech stack chip handlers (Hiring) ---
-  const techStackList = Array.isArray(post.techStack) && post.techStack.length > 0
-    ? post.techStack
-    : ['React', 'Node.js', 'Python', 'Docker', 'AWS', 'PostgreSQL', 'Kubernetes', 'Git'];
+  // --- Key Skills / Tech Stack handlers (Hiring) ---
+  const techStackList = Array.isArray(post.required_skills)
+    ? post.required_skills
+    : (Array.isArray(post.techStack)
+        ? post.techStack
+        : ((isGroqPost || styleId === 'hiring-master-1080') ? [] : ['React', 'Node.js', 'Python', 'Docker', 'AWS', 'PostgreSQL', 'Kubernetes', 'Git']));
+
+  const skillsSource = post.skills_source || (Array.isArray(post.required_skills) && post.required_skills.length > 0 ? 'supplied' : 'ai-suggested');
+  const isAiSuggestedSkills = Boolean(post.skills_are_suggested ?? (skillsSource === 'ai-suggested'));
+
+  const commitHiringSkills = (nextSkills) => {
+    onUpdateField('required_skills', nextSkills);
+    onUpdateField('techStack', nextSkills);
+    onUpdateField('skills_source', 'user-edited');
+    onUpdateField('skills_are_suggested', false);
+  };
 
   const handleAddTechChip = () => {
     const val = newTechInput.trim();
     if (!val) return;
-    if (!techStackList.includes(val)) {
-      onUpdateField('techStack', [...techStackList, val]);
+    if (techStackList.some(s => s.toLowerCase() === val.toLowerCase())) {
+      setNewTechInput('');
+      return;
     }
+    const nextSkills = [...techStackList, val];
+    commitHiringSkills(nextSkills);
     setNewTechInput('');
   };
 
-  const handleRemoveTechChip = (item) => {
-    onUpdateField('techStack', techStackList.filter(t => t !== item));
+  const handleUpdateTechChip = (index, value) => {
+    const nextSkills = [...techStackList];
+    nextSkills[index] = value;
+    commitHiringSkills(nextSkills);
+  };
+
+  const handleRemoveTechChip = (indexOrItem) => {
+    const nextSkills = typeof indexOrItem === 'number'
+      ? techStackList.filter((_, idx) => idx !== indexOrItem)
+      : techStackList.filter(t => t !== indexOrItem);
+    commitHiringSkills(nextSkills);
   };
 
   // --- Requirements checklist handlers (Hiring) ---
@@ -317,14 +348,14 @@ export default function ContentEditor({
     ? post.requirements
     : (Array.isArray(post.keyPoints) && post.keyPoints.length > 0
       ? post.keyPoints
-      : [
+      : ((isGroqPost || styleId === 'hiring-master-1080') ? [] : [
         'Solid knowledge of modern technologies and frameworks.',
         'Build scalable and high-performance applications.',
         'Work collaboratively in a cross-functional team.',
         'Write clean, maintainable and reusable code.',
         'Good problem-solving and debugging skills.',
         'Eagerness to learn and adapt to new technologies.'
-      ]);
+      ]));
 
   const handleReqChange = (index, value) => {
     const updated = [...reqList];
@@ -344,6 +375,37 @@ export default function ContentEditor({
     const updated = reqList.filter((_, i) => i !== index);
     onUpdateField('requirements', updated);
     onUpdateField('keyPoints', updated);
+  };
+
+  // --- Services & Solutions Deliverables Handlers ---
+  const currentServiceDeliverables = Array.isArray(post.deliverables) && post.deliverables.length > 0
+    ? post.deliverables
+    : (Array.isArray(post.keyPoints) && post.keyPoints.length > 0
+      ? post.keyPoints
+      : ['AI Strategy & Discovery', 'Custom Neural Architecture', 'Continuous Model Monitoring', 'Enterprise Cloud Scale']);
+
+  const handleServiceDeliverableChange = (idx, value) => {
+    const updated = [...currentServiceDeliverables];
+    updated[idx] = value;
+    onUpdateField('deliverables', updated);
+    onUpdateField('keyPoints', updated);
+    onUpdateField('signaturePointsEdited', true);
+  };
+
+  const handleAddServiceDeliverable = (placeholder = 'Service Capability') => {
+    if (currentServiceDeliverables.length >= 6) return;
+    const updated = [...currentServiceDeliverables, placeholder];
+    onUpdateField('deliverables', updated);
+    onUpdateField('keyPoints', updated);
+    onUpdateField('signaturePointsEdited', true);
+  };
+
+  const handleRemoveServiceDeliverable = (idx) => {
+    if (currentServiceDeliverables.length <= 1) return;
+    const updated = currentServiceDeliverables.filter((_, i) => i !== idx);
+    onUpdateField('deliverables', updated);
+    onUpdateField('keyPoints', updated);
+    onUpdateField('signaturePointsEdited', true);
   };
 
   // --- Key point handlers (General, Product, Services) ---
@@ -475,6 +537,7 @@ export default function ContentEditor({
           <div className="relative flex items-center">
             <input
               type="text"
+              data-testid="editor-headline-input"
               value={headlineInput}
               onChange={(e) => handleHeadlineChange(e.target.value)}
               onBlur={handleHeadlineBlur}
@@ -676,7 +739,7 @@ export default function ContentEditor({
                 <input
                   type="text"
                   value={post.description || 'From Automation to Impact'}
-                  onChange={(e) => onUpdateField('description', e.target.value)}
+                  onChange={(e) => { onUpdateField('description', e.target.value); onUpdateField('introduction', e.target.value); }}
                   placeholder="e.g. From Automation to Impact"
                   className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-purple-500/20 focus:border-purple-600"
                 />
@@ -1045,68 +1108,92 @@ export default function ContentEditor({
 
               <div>
                 <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                  Value Proposition / SLA Tagline
+                  {styleId === 'signature-orange-1080' ? 'Section Heading (Above Bullets)' : 'Supporting Heading / Question'}
                 </label>
                 <input
                   type="text"
-                  value={post.headlinePrefix || post.tagline || 'Zero-Downtime Infrastructure Modernization'}
+                  data-testid="service-section-heading"
+                  value={
+                    styleId === 'signature-orange-1080'
+                      ? (post.signatureSectionHeading ?? deriveSignatureSectionHeading(post, post.topic || post.headline))
+                      : (post.supportingHeading || post.tagline || '')
+                  }
                   onChange={(e) => {
-                    onUpdateField('headlinePrefix', e.target.value);
-                    onUpdateField('tagline', e.target.value);
+                    if (styleId === 'signature-orange-1080') {
+                      onUpdateField('signatureSectionHeading', e.target.value);
+                    } else {
+                      onUpdateField('supportingHeading', e.target.value);
+                      onUpdateField('tagline', e.target.value);
+                    }
                   }}
-                  placeholder="e.g. Zero-Downtime Infrastructure Modernization"
-                  className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-600"
+                  placeholder={styleId === 'signature-orange-1080' ? 'e.g. WHAT WE OFFER / KEY SERVICES' : 'e.g. WHAT CAN AI DO FOR YOUR BUSINESS?'}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-600"
                 />
               </div>
             </div>
 
-            {/* 4 Core Deliverables & ROI Metrics */}
-            <div>
+            {/* Core Service Capabilities (Up to 6 points) */}
+            <div data-testid="service-bullets-editor">
               <div className="flex items-center justify-between mb-1.5">
                 <label className="text-[11px] font-bold text-slate-700">
-                  4 Core Service Deliverables / ROI Metrics
+                  Service Capabilities / Bullet Points (Left Column, Max 6)
                 </label>
-                {(post.keyPoints || []).length < 4 && (
+                {currentServiceDeliverables.length < 6 && (
                   <button
                     type="button"
-                    onClick={() => handleAddKeyPoint('Deliverable: 99.99% SLA')}
-                    className="text-xs text-emerald-800 hover:text-emerald-900 font-semibold flex items-center gap-1"
+                    data-testid="service-bullet-add-btn"
+                    onClick={() => handleAddServiceDeliverable()}
+                    className="text-xs text-teal-800 hover:text-teal-900 font-semibold flex items-center gap-1"
                   >
                     <Plus className="w-3.5 h-3.5" />
-                    <span>Add Deliverable</span>
+                    <span>Add Point</span>
                   </button>
                 )}
               </div>
-              <div className="space-y-1.5">
-                {(post.keyPoints && post.keyPoints.length > 0 ? post.keyPoints : [
-                  '99.99% Uptime Guarantee: Multi-region active-active clusters with automated failover',
-                  '35% Cloud Cost Reduction: Continuous FinOps rightsizing, spot optimization and waste elimination',
-                  'Zero-Downtime Migration: Battle-tested database cutover and live traffic transition playbooks',
-                  '24/7 Managed SOC: Proactive real-time threat hunting, SLA response and compliance monitoring'
-                ]).slice(0, 4).map((pt, pIdx) => (
-                  <div key={pIdx} className="flex items-center gap-2">
-                    <span className="w-5 h-5 rounded-md bg-emerald-100 text-emerald-800 text-[10px] font-bold flex items-center justify-center shrink-0">
-                      {pIdx + 1}
-                    </span>
-                    <input
-                      type="text"
-                      value={pt}
-                      onChange={(e) => handleKeyPointChange(pIdx, e.target.value)}
-                      placeholder="Deliverable Title: Description & metrics..."
-                      className="flex-1 px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs text-slate-800 focus:outline-none focus:ring-1 focus:ring-emerald-500"
-                    />
-                    {(post.keyPoints || []).length > 2 && (
+
+              {currentServiceDeliverables.length === 0 ? (
+                <div className="p-3 rounded-lg border border-dashed border-teal-300/80 bg-white/70 text-center">
+                  <p className="text-xs text-teal-900/80 font-medium mb-1.5">
+                    No service capabilities specified yet.
+                  </p>
+                  <button
+                    type="button"
+                    data-testid="service-bullet-add-first-btn"
+                    onClick={() => handleAddServiceDeliverable()}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold transition-colors"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Add First Point</span>
+                  </button>
+                </div>
+              ) : (
+                <div className="space-y-1.5">
+                  {currentServiceDeliverables.slice(0, 6).map((pt, pIdx) => (
+                    <div key={pIdx} className="flex items-center gap-2">
+                      <span className="w-5 h-5 rounded-md bg-teal-100 text-teal-800 text-[10px] font-bold flex items-center justify-center shrink-0">
+                        {pIdx + 1}
+                      </span>
+                      <input
+                        type="text"
+                        data-testid={`service-bullet-input-${pIdx}`}
+                        value={pt}
+                        onChange={(e) => handleServiceDeliverableChange(pIdx, e.target.value)}
+                        placeholder="e.g. AI-Powered Business Automation"
+                        className="flex-1 px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs text-slate-800 focus:outline-none focus:ring-1 focus:ring-teal-500"
+                      />
                       <button
                         type="button"
-                        onClick={() => handleRemoveKeyPoint(pIdx)}
-                        className="p-1 rounded text-slate-400 hover:text-rose-500"
+                        data-testid={`service-bullet-remove-${pIdx}`}
+                        onClick={() => handleRemoveServiceDeliverable(pIdx)}
+                        className="p-1 rounded text-slate-400 hover:text-rose-500 transition-colors"
+                        title="Remove point"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
-                    )}
-                  </div>
-                ))}
-              </div>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
 
             {/* Hotline Phone & Website URL on Services Poster */}
@@ -1158,8 +1245,8 @@ export default function ContentEditor({
               </span>
             </div>
 
-            {/* Role, Experience & Location Grid */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            {/* Role, Experience, Location & Work Mode Grid */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="block text-[11px] font-bold text-slate-700 mb-1">
                   Job Role / Position
@@ -1167,7 +1254,7 @@ export default function ContentEditor({
                 <input
                   type="text"
                   value={post.role || post.headline || ''}
-                  onChange={(e) => onUpdateField('role', e.target.value)}
+                  onChange={(e) => { onUpdateField('role', e.target.value); onUpdateField('job_title', e.target.value); }}
                   placeholder="e.g. Cloud & DevOps Engineer"
                   className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-600"
                 />
@@ -1179,7 +1266,7 @@ export default function ContentEditor({
                 </label>
                 <input
                   type="text"
-                  value={post.experience || '0 - 3 Years'}
+                  value={post.experience || ''}
                   onChange={(e) => onUpdateField('experience', e.target.value)}
                   placeholder="e.g. 0 - 3 Years / Freshers"
                   className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-600"
@@ -1188,13 +1275,30 @@ export default function ContentEditor({
 
               <div>
                 <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                  Location & Work Mode
+                  Location (City)
                 </label>
                 <input
                   type="text"
-                  value={post.location || 'Bengaluru / Remote'}
+                  value={post.location || ''}
                   onChange={(e) => onUpdateField('location', e.target.value)}
-                  placeholder="e.g. Bengaluru / Remote / Hybrid"
+                  placeholder="e.g. Chennai / Bengaluru"
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-600"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                  Work Mode
+                </label>
+                <input
+                  type="text"
+                  data-testid="hiring-work-mode"
+                  value={post.work_mode || post.workMode || ''}
+                  onChange={(e) => {
+                    onUpdateField('work_mode', e.target.value);
+                    onUpdateField('workMode', e.target.value);
+                  }}
+                  placeholder="e.g. Remote / Hybrid / On-Site"
                   className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-600"
                 />
               </div>
@@ -1235,7 +1339,7 @@ export default function ContentEditor({
                 <input
                   type="text"
                   value={post.jobType || 'Full-time | Contractual'}
-                  onChange={(e) => onUpdateField('jobType', e.target.value)}
+                  onChange={(e) => { onUpdateField('jobType', e.target.value); onUpdateField('employment_type', e.target.value); }}
                   placeholder="e.g. Full-Time | Contractual"
                   className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-600"
                 />
@@ -1271,40 +1375,87 @@ export default function ContentEditor({
               </div>
             </div>
 
-            {/* Tech Stack Chips Editor */}
-            <div>
-              <div className="flex items-center justify-between mb-1.5">
-                <label className="text-[11px] font-bold text-slate-700 flex items-center gap-1">
-                  <Code2 className="w-3.5 h-3.5 text-teal-700" />
-                  <span>Tech Stack ({techStackList.length} technologies on poster)</span>
-                </label>
-                <span className="text-[10px] text-slate-400">Click × to remove, type below to add</span>
-              </div>
-
-              {/* Badges list */}
-              <div className="flex flex-wrap gap-1.5 mb-2 p-2 bg-white rounded-lg border border-teal-200/50 min-h-[38px]">
-                {techStackList.map((tech, idx) => (
-                  <span
-                    key={idx}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-teal-50 text-teal-900 text-xs font-semibold border border-teal-200"
-                  >
-                    <span>{tech}</span>
-                    <button
-                      type="button"
-                      onClick={() => handleRemoveTechChip(tech)}
-                      className="text-teal-600 hover:text-rose-600 transition-colors ml-0.5"
-                      title="Remove technology"
+            {/* Key Skills / Tech Stack Editor (Mandatory on Hiring Master Poster) */}
+            <div data-testid="hiring-skills-editor">
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <label className="text-[11px] font-bold text-slate-700 flex items-center gap-1">
+                    <Code2 className="w-3.5 h-3.5 text-teal-700" />
+                    <span>Key Skills ({techStackList.filter(s => String(s || '').trim()).length} on poster)</span>
+                  </label>
+                  {isAiSuggestedSkills && (
+                    <span
+                      data-testid="hiring-skills-provenance"
+                      className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200"
                     >
-                      <X className="w-3 h-3" />
-                    </button>
-                  </span>
-                ))}
+                      AI Suggested — Editable
+                    </span>
+                  )}
+                  {!isAiSuggestedSkills && skillsSource === 'supplied' && techStackList.length > 0 && (
+                    <span
+                      data-testid="hiring-skills-provenance"
+                      className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200"
+                    >
+                      Supplied in Brief
+                    </span>
+                  )}
+                  {!isAiSuggestedSkills && skillsSource === 'user-edited' && (
+                    <span
+                      data-testid="hiring-skills-provenance"
+                      className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-sky-50 text-sky-800 border border-sky-200"
+                    >
+                      Custom Edited
+                    </span>
+                  )}
+                </div>
+                <span className="text-[10px] text-slate-400">Edit inline, click × to remove, or add below</span>
               </div>
 
-              {/* Add custom tech input */}
+              {isAiSuggestedSkills && (
+                <p className="text-[11px] text-amber-800 bg-amber-50/70 border border-amber-200/70 rounded-lg px-2.5 py-1.5 mb-2">
+                  Suggested based on the job title — edit, add, or remove skills to match your official role requirements.
+                </p>
+              )}
+
+              {/* Editable Skills List */}
+              <div className="space-y-1.5 mb-2 p-2 bg-white rounded-lg border border-teal-200/60 min-h-[42px]">
+                {techStackList.length === 0 ? (
+                  <p className="text-[11px] text-slate-400 italic px-1 py-1">
+                    No skills listed. Add 4–6 role-relevant skills below.
+                  </p>
+                ) : (
+                  techStackList.map((skill, idx) => (
+                    <div key={idx} className="flex items-center gap-1.5">
+                      <span className="w-4 h-4 rounded-full bg-teal-600 text-white text-[9px] font-bold flex items-center justify-center shrink-0">
+                        ✓
+                      </span>
+                      <input
+                        type="text"
+                        data-testid={`hiring-skill-input-${idx}`}
+                        value={skill}
+                        onChange={(e) => handleUpdateTechChip(idx, e.target.value)}
+                        placeholder={`Skill ${idx + 1}...`}
+                        className="flex-1 px-2.5 py-1 rounded-md border border-slate-200 bg-slate-50/50 focus:bg-white text-xs font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-600"
+                      />
+                      <button
+                        type="button"
+                        data-testid={`hiring-skill-remove-${idx}`}
+                        onClick={() => handleRemoveTechChip(idx)}
+                        className="p-1 rounded text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors"
+                        title="Remove skill"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  ))
+                )}
+              </div>
+
+              {/* Add custom skill input */}
               <div className="flex items-center gap-2">
                 <input
                   type="text"
+                  data-testid="hiring-skill-add-input"
                   value={newTechInput}
                   onChange={(e) => setNewTechInput(e.target.value)}
                   onKeyDown={(e) => {
@@ -1313,17 +1464,18 @@ export default function ContentEditor({
                       handleAddTechChip();
                     }
                   }}
-                  placeholder="Add technology (e.g. Docker, Terraform, Kubernetes, AWS, Python, React)..."
+                  placeholder="Add a key skill (e.g. Python, Figma, Studio Lighting, AutoCAD, SEO)..."
                   className="flex-1 px-3 py-1.5 rounded-lg border border-slate-200 text-xs bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-600"
                 />
                 <button
                   type="button"
+                  data-testid="hiring-skill-add-btn"
                   onClick={handleAddTechChip}
                   disabled={!newTechInput.trim()}
                   className="px-3 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold disabled:opacity-50 transition-all flex items-center gap-1"
                 >
                   <Plus className="w-3 h-3" />
-                  <span>Add Tech</span>
+                  <span>Add Skill</span>
                 </button>
               </div>
             </div>
@@ -1370,6 +1522,105 @@ export default function ContentEditor({
                     )}
                   </div>
                 ))}
+              </div>
+            </div>
+
+            {/* Application Instructions Editor (Mandatory on Hiring Master Template) */}
+            <div className="p-3.5 rounded-lg bg-teal-50/70 border border-teal-200/80 space-y-3" data-testid="hiring-application-editor">
+              <div className="flex items-center gap-2 pb-1.5 border-b border-teal-200/60">
+                <Mail className="w-3.5 h-3.5 text-teal-700" />
+                <span className="text-[11px] font-bold text-teal-900 uppercase tracking-wider">
+                  Application Instructions (On Poster)
+                </span>
+                <div className="ml-auto flex items-center gap-2">
+                  <button
+                    type="button"
+                    data-testid="hiring-apply-clear-btn"
+                    onClick={() => {
+                      const isEmpty = post.apply_heading === '' && post.apply_prompt === '' && post.hr_email === '' && post.apply_subject_note === '';
+                      if (isEmpty) {
+                        const defaultEmail = brand?.hrEmail || 'hr@infinitetechai.com';
+                        onUpdateField('apply_heading', 'HOW TO APPLY');
+                        onUpdateField('apply_prompt', 'Interested candidates can share their updated CV/resume with us.');
+                        onUpdateField('hr_email', defaultEmail);
+                        onUpdateField('apply_subject_note', `Send your CV to ${defaultEmail} to apply.`);
+                      } else {
+                        onUpdateField('apply_heading', '');
+                        onUpdateField('apply_prompt', '');
+                        onUpdateField('hr_email', '');
+                        onUpdateField('apply_subject_note', '');
+                      }
+                    }}
+                    className="text-[10px] font-semibold px-2 py-0.5 rounded bg-white border border-teal-200 text-teal-700 hover:bg-teal-100/60 transition-colors"
+                  >
+                    {post.apply_heading === '' && post.apply_prompt === '' && post.hr_email === '' && post.apply_subject_note === ''
+                      ? 'Restore Default'
+                      : 'Remove Section'}
+                  </button>
+                  <span className="text-[10px] text-teal-600 font-medium hidden sm:inline">
+                    Live synced
+                  </span>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                    Section Heading
+                  </label>
+                  <input
+                    type="text"
+                    data-testid="hiring-apply-heading-input"
+                    value={post.apply_heading ?? 'HOW TO APPLY'}
+                    onChange={(e) => onUpdateField('apply_heading', e.target.value)}
+                    placeholder="HOW TO APPLY"
+                    className="w-full px-2.5 py-1.5 rounded-md border border-slate-200 bg-white text-xs font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-600"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                    HR / Recruitment Email
+                  </label>
+                  <input
+                    type="email"
+                    data-testid="hiring-hr-email-input"
+                    value={post.hr_email ?? (brand?.hrEmail || 'hr@infinitetechai.com')}
+                    onChange={(e) => onUpdateField('hr_email', e.target.value)}
+                    placeholder="hr@infinitetechai.com"
+                    className="w-full px-2.5 py-1.5 rounded-md border border-slate-200 bg-white text-xs font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-600"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                    Instructions
+                  </label>
+                  <input
+                    type="text"
+                    data-testid="hiring-apply-prompt-input"
+                    value={post.apply_prompt ?? 'Interested candidates can share their updated CV/resume with us.'}
+                    onChange={(e) => onUpdateField('apply_prompt', e.target.value)}
+                    placeholder="Interested candidates can share their updated CV/resume with us."
+                    className="w-full px-2.5 py-1.5 rounded-md border border-slate-200 bg-white text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-600"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                    Closing Line
+                  </label>
+                  <input
+                    type="text"
+                    data-testid="hiring-apply-note-input"
+                    value={post.apply_subject_note ?? `Send your CV to ${post.hr_email || brand?.hrEmail || 'hr@infinitetechai.com'} to apply.`}
+                    onChange={(e) => onUpdateField('apply_subject_note', e.target.value)}
+                    placeholder="Send your CV to hr@infinitetechai.com to apply."
+                    className="w-full px-2.5 py-1.5 rounded-md border border-slate-200 bg-white text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-600"
+                  />
+                </div>
               </div>
             </div>
           </div>
@@ -1587,7 +1838,7 @@ export default function ContentEditor({
             <textarea
               rows={3}
               value={post.description || ''}
-              onChange={(e) => onUpdateField('description', e.target.value)}
+              onChange={(e) => { onUpdateField('description', e.target.value); onUpdateField('introduction', e.target.value); }}
               placeholder="Professional post description..."
               className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-slate-800 text-sm focus:bg-white focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-600 transition-all leading-relaxed"
             />
@@ -1617,6 +1868,7 @@ export default function ContentEditor({
           </div>
           <input
             type="text"
+            data-testid="editor-cta-input"
             value={post.cta || ''}
             onChange={(e) => {
               onUpdateField('cta', e.target.value);

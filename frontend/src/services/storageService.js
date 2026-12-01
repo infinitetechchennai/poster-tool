@@ -5,18 +5,21 @@
 const STORAGE_KEYS = {
   BRAND: 'postcraft_brand_settings',
   POSTS: 'postcraft_saved_posts',
-  SETTINGS: 'postcraft_app_settings'
+  SETTINGS: 'postcraft_app_settings',
+  CORRECTIONS: 'postcraft_learning_corrections'
 };
 
 export const DEFAULT_BRAND = {
   companyName: 'Infinitetech Ai',
   logoUrl: '/logo.png',
   websiteUrl: 'www.infinitetechai.com',
+  phone: '+91-9884777171',
   primaryColor: '#00a2a2',
   secondaryColor: '#0f172a',
   defaultCta: 'Transform Your Business with Infinitetech Ai →',
-  preferredFormat: 'linkedin-square',
-  defaultStyle: 'hiring-white-clean'
+  preferredFormat: 'instagram-square',
+  defaultStyle: 'hiring-master-1080',
+  hrEmail: 'hr@infinitetechai.com'
 };
 
 export const DEFAULT_SETTINGS = {
@@ -34,22 +37,37 @@ export const storageService = {
       const data = localStorage.getItem(STORAGE_KEYS.BRAND);
       if (data) {
         const parsed = JSON.parse(data);
-        // Automatically ensure the uploaded logo and Infinitetech Ai brand are active
-        if (!parsed.logoUrl || parsed.companyName === 'Acme Technologies' || parsed.companyName === 'Infinite Tech' || parsed.websiteUrl === 'www.infinitetech.ai') {
-          parsed.logoUrl = '/logo.png';
+        // Migrate legacy placeholder defaults while respecting explicitly cleared user fields (empty string '')
+        let needsSave = false;
+        if (parsed.logoUrl === undefined || parsed.companyName === 'Acme Technologies' || parsed.companyName === 'Infinite Tech') {
+          if (parsed.logoUrl === undefined) parsed.logoUrl = '/logo.png';
           if (parsed.companyName === 'Acme Technologies' || parsed.companyName === 'Infinite Tech') {
             parsed.companyName = 'Infinitetech Ai';
             parsed.defaultCta = 'Transform Your Business with Infinitetech Ai →';
           }
-          if (!parsed.websiteUrl || parsed.websiteUrl === 'www.infinitetech.ai') {
-            parsed.websiteUrl = 'www.infinitetechai.com';
-          }
-          if (!parsed.primaryColor) {
-            parsed.primaryColor = '#00a2a2';
-          }
-          if (!parsed.secondaryColor) {
-            parsed.secondaryColor = '#0f172a';
-          }
+          needsSave = true;
+        }
+        if (parsed.websiteUrl === undefined || parsed.websiteUrl === 'www.infinitetech.ai') {
+          parsed.websiteUrl = 'www.infinitetechai.com';
+          needsSave = true;
+        }
+        if (parsed.phone === undefined) {
+          parsed.phone = DEFAULT_BRAND.phone;
+          needsSave = true;
+        }
+        if (!parsed.primaryColor) {
+          parsed.primaryColor = '#00a2a2';
+          needsSave = true;
+        }
+        if (!parsed.secondaryColor) {
+          parsed.secondaryColor = '#0f172a';
+          needsSave = true;
+        }
+        if (parsed.hrEmail === undefined) {
+          parsed.hrEmail = DEFAULT_BRAND.hrEmail;
+          needsSave = true;
+        }
+        if (needsSave) {
           localStorage.setItem(STORAGE_KEYS.BRAND, JSON.stringify(parsed));
         }
         return { ...DEFAULT_BRAND, ...parsed };
@@ -74,6 +92,7 @@ export const storageService = {
   // Saved Posts
   getSavedPosts() {
     try {
+      if (typeof localStorage === 'undefined') return [];
       const data = localStorage.getItem(STORAGE_KEYS.POSTS);
       return data ? JSON.parse(data) : [];
     } catch (e) {
@@ -115,6 +134,91 @@ export const storageService = {
     } catch (e) {
       console.error('Failed to delete post:', e);
       return false;
+    }
+  },
+
+
+  // --- In-Context Learning & Few-Shot Exemplars (Step 4) ---
+  recordCorrection(post, diffs = []) {
+    try {
+      if (!diffs || diffs.length === 0) return;
+      const raw = localStorage.getItem(STORAGE_KEYS.CORRECTIONS);
+      const list = raw ? JSON.parse(raw) : [];
+      list.unshift({
+        id: `corr_${Date.now()}`,
+        timestamp: new Date().toISOString(),
+        category: post?.category || 'general',
+        headline: post?.headline || '',
+        diffs
+      });
+      // Keep most recent 25 corrections
+      localStorage.setItem(STORAGE_KEYS.CORRECTIONS, JSON.stringify(list.slice(0, 25)));
+    } catch (e) {
+      console.warn('Could not record user correction:', e);
+    }
+  },
+
+  getApprovedExemplars(category, limit = 3) {
+    try {
+      const posts = this.getSavedPosts();
+      if (!posts || posts.length === 0) return [];
+
+      // Filter by category first
+      let matches = posts.filter(p => (p.category || '').toLowerCase() === (category || '').toLowerCase());
+      if (matches.length < limit) {
+        // Supplement with other approved posts
+        const others = posts.filter(p => (p.category || '').toLowerCase() !== (category || '').toLowerCase());
+        matches = [...matches, ...others];
+      }
+
+      return matches.slice(0, limit).map(p => ({
+        category: p.category || category,
+        headline: p.headline || '',
+        tagline: p.tagline || p.description || '',
+        features: p.features || [],
+        keyPoints: p.keyPoints || [],
+        role: p.role,
+        techStack: p.techStack,
+        requirements: p.requirements,
+        serviceName: p.serviceName,
+        deliverables: p.deliverables,
+        cta: p.cta || '',
+        wasCorrected: Boolean(p.wasCorrectedByUser)
+      }));
+    } catch (e) {
+      console.warn('Could not get approved exemplars:', e);
+      return [];
+    }
+  },
+
+  getUserCorrectionLessons(category) {
+    try {
+      if (typeof localStorage === 'undefined') return '';
+      const raw = localStorage.getItem(STORAGE_KEYS.CORRECTIONS);
+      if (!raw) return '';
+      const list = JSON.parse(raw);
+      if (!Array.isArray(list) || list.length === 0) return '';
+
+      const relevant = list.filter(c => !category || c.category === category).slice(0, 3);
+      if (relevant.length === 0) return '';
+
+      return relevant.map(item => {
+        const diffSummaries = (item.diffs || []).map(d => {
+          if (d.field === 'headline') {
+            return `User corrected headline from "${d.before}" to "${d.after}"`;
+          }
+          if (d.field === 'features') {
+            return `User refined capability cards to be more concise and metric-driven`;
+          }
+          if (d.field === 'cta') {
+            return `User refined CTA to "${d.after}"`;
+          }
+          return `User adjusted ${d.field}`;
+        }).join('; ');
+        return `- Post "${item.headline}": ${diffSummaries}`;
+      }).join('\n');
+    } catch (e) {
+      return '';
     }
   },
 

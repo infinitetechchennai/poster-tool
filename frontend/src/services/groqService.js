@@ -1,27 +1,41 @@
+import { storageService } from './storageService.js';
+import { buildGroqSystemPrompt, buildGroqUserPrompt } from './groqPrompts.js';
+import { validateDualOutput, normalizeDualOutput, toLegacyPostFormat } from './groqSchema.js';
+import { parseNaturalLanguageBrief } from './contentGenerator.js';
+
 /**
- * Groq AI Service for ultra-fast B2B social content and image prompt generation
- * Powered by Groq LPU Inference (sub-second response: ~0.2s - 0.5s)
+ * Groq AI Service — Phase 1.1 Secure Architecture
+ * 
+ * Security:
+ * - Directs content generation to the FastAPI backend (/api/content/generate-groq)
+ *   where GROQ_API_KEY is stored securely server-side.
+ * - API keys are NEVER exposed in Vite frontend bundles.
+ * - Supports custom client-side key override via localStorage if explicitly configured by user.
  */
 
-const DEFAULT_GROQ_MODEL = import.meta.env.VITE_GROQ_MODEL || 'qwen/qwen3.8-27b';
+const DEFAULT_GROQ_MODEL = (typeof import.meta !== 'undefined' && import.meta.env?.VITE_GROQ_MODEL) ||
+  (typeof process !== 'undefined' && (process.env?.VITE_GROQ_MODEL || process.env?.GROQ_MODEL)) ||
+  'qwen/qwen3.8-27b';
 
 export const groqService = {
   /**
-   * Retrieves active Groq API Key from environment or localStorage
+   * Checks whether Groq generation is available (backend server proxy or custom localStorage key).
+   * Never exposes the backend server secret key to the browser!
    */
   getApiKey() {
-    return (
-      import.meta.env.VITE_GROQ_API_KEY ||
-      localStorage.getItem('postcraft_groq_api_key') ||
-      ''
-    ).trim();
+    const localKey = (typeof localStorage !== 'undefined' && localStorage.getItem('postcraft_groq_api_key')) || '';
+    if (localKey.trim()) {
+      return localKey.trim();
+    }
+    // Return backend proxy indicator so UI components know Groq is enabled via backend
+    return 'backend_proxy';
   },
 
   /**
-   * Saves custom Groq API Key to localStorage
+   * Saves custom Groq API Key to localStorage if user explicitly enters their own key in UI
    */
   setApiKey(key) {
-    if (key) {
+    if (key && key !== 'backend_proxy') {
       localStorage.setItem('postcraft_groq_api_key', key.trim());
     } else {
       localStorage.removeItem('postcraft_groq_api_key');
@@ -29,247 +43,286 @@ export const groqService = {
   },
 
   /**
-   * Generates complete social post copy AND diffusion image prompt in a single sub-second call,
-   * fully structured and tailored by post category.
+   * Automatically detects and refines category from input topic if not explicitly locked.
    */
-  async generatePostAndImagePrompt(topicOrHeadline, brand = {}, isHeadline = false, category = 'hiring') {
-    const apiKey = this.getApiKey();
-    if (!apiKey) {
-      return { success: false, error: 'No Groq API key configured' };
+  detectTopicCategory(topic = '', explicitCategory = 'hiring') {
+    const t = (topic || '').toLowerCase();
+
+    // 1. Festival & Celebrations (Top Priority)
+    if (/festival|diwali|deepavali|pongal|sankranti|christmas|xmas|new year|eid|celebrat|thanksgiving|holiday|greetings|wishes/i.test(t)) {
+      return 'festival';
     }
 
-    const companyName = brand?.companyName || 'Our Company';
-    const modelsToTry = [DEFAULT_GROQ_MODEL, 'qwen/qwen3.8-27b', 'openai/gpt-oss-20b', 'openai/gpt-oss-120b'];
-
-    // Category-specific instructions
-    let categoryGuide = '';
-    let categorySchemaProps = '';
-
-    if (category === 'hiring') {
-      categoryGuide = `The user is creating a HIRING / JOB POST.
-Generate:
-- "role": Specific job title (e.g. "Cloud Infrastructure Engineer")
-- "experience": Realistic experience range (e.g. "2 - 5 Years")
-- "location": "Bengaluru / Remote" or top tech hub
-- "salary": Realistic competitive CTC (e.g. "₹12 - 20 LPA")
-- "fresherSalary": e.g. "₹5 - 7 LPA"
-- "jobType": "Full-Time | Immediate"
-- "techStack": An array of 8-12 technology tool names that precisely match this exact role (e.g. for Cloud Engineer: ["AWS", "Terraform", "Kubernetes", "Docker", "Linux", "Python", "GCP", "Git", "Ansible", "CI/CD"]). NEVER give web frontend tools like React for a Cloud/DevOps role!
-- "requirements": 4 to 6 concise, punchy 1-sentence requirements. IMPORTANT: Keep each point between 8 to 14 words maximum so they fit cleanly inside social graphic cards without text cramping!`;
-      categorySchemaProps = `
-  "role": "...",
-  "experience": "...",
-  "location": "...",
-  "salary": "...",
-  "fresherSalary": "...",
-  "jobType": "Full-Time | Immediate",
-  "techStack": ["AWS", "Terraform", "Kubernetes", "Docker", "Linux", "Python", "GCP", "CI/CD"],
-  "requirements": [
-    "Hands-on experience with AWS cloud infrastructure.",
-    "Proficiency in Infrastructure as Code with Terraform.",
-    "Deploying containerized microservices on Kubernetes.",
-    "Strong Linux shell scripting and CI/CD automation."
-  ],`;
-    } else if (category === 'education') {
-      categoryGuide = `The user is creating an EDUCATION, INTERNSHIP, or BOOTCAMP POST.
-Generate:
-- "programTitle": Compelling title (e.g. "Winter Internship Program 2026-27" or "Cloud Engineering Bootcamp")
-- "months": 3 timeline month pills (e.g. ["November", "December", "January"])
-- "kicker": A short, punchy 3-5 word uppercase kicker relevant to this specific program
-- "features": 6 program highlight cards tailored to this topic with { "icon": "💻", "title": "Project-Based Learning", "desc": "Hands-on live tasks" }
-- "pillars": ["Build Your Skills", "Strengthen Resume", "Ready for Next"]`;
-      categorySchemaProps = `
-  "programTitle": "...",
-  "months": ["Month 1", "Month 2", "Month 3"],
-  "kicker": "...",
-  "features": [
-    { "icon": "💻", "title": "...", "desc": "..." },
-    { "icon": "⚙️", "title": "...", "desc": "..." },
-    { "icon": "📄", "title": "...", "desc": "..." },
-    { "icon": "📜", "title": "...", "desc": "..." },
-    { "icon": "👥", "title": "...", "desc": "..." },
-    { "icon": "🌐", "title": "...", "desc": "..." }
-  ],
-  "pillars": ["Build Your Skills", "Strengthen Resume", "Ready for Next"],`;
-    } else if (category === 'career-roadmap') {
-      categoryGuide = `The user is creating a "LIFE OF AN ENGINEER" CAREER PROGRESSION INFOGRAPHIC.
-Generate:
-- "roleTitle": The role (e.g. "Cloud Engineer", "DevOps Engineer", "Frontend Architect")
-- "quote": A short inspiring quote or motto specifically relevant to this career track
-- "stages": Exactly 6 career milestone stages progressing from Junior to CTO (0-2y, 2-4y, 4-6y, 6-8y, 8-10y, 10+y) tailored specifically to this role with title, badge, and 3-4 bullet points.`;
-      categorySchemaProps = `
-  "roleTitle": "...",
-  "quote": "...",
-  "stages": [
-    { "role": "Junior Engineer", "years": "0 - 2 yrs", "badge": "Learn • Explore • Build", "points": ["Learns core tools & workflows", "Writes first automation scripts", "Supports junior cloud tasks"] },
-    { "role": "Cloud Engineer", "years": "2 - 4 yrs", "badge": "Automate • Deploy • Repeat", "points": ["Manages cloud infrastructure", "Builds reliable CI/CD pipelines", "Maintains high uptime"] },
-    { "role": "Senior Engineer", "years": "4 - 6 yrs", "badge": "Stability • Scale • Reliability", "points": ["Architects multi-region clusters", "Improves observability & FinOps", "Mentors mid-level engineers"] },
-    { "role": "Platform / AI Infra Lead", "years": "6 - 8 yrs", "badge": "Design • Standardize • Enable", "points": ["Builds internal developer platform", "Optimizes cost & zero-trust security", "Standardizes AI/ML infrastructure"] },
-    { "role": "Principal Architect", "years": "8 - 10 yrs", "badge": "Strategy • Influence • Lead", "points": ["Sets long-term cloud strategy", "Architects enterprise resilience", "Drives engineering standards"] },
-    { "role": "CTO / VP Engineering", "years": "10+ yrs", "badge": "Vision • Business • Impact", "points": ["Defines technology roadmap", "Scales world-class engineering squads", "Aligns tech investments with revenue"] }
-  ],`;
-    } else if (category === 'services') {
-      categoryGuide = `The user is creating a B2B SERVICES & ENTERPRISE SOLUTIONS POST.
-Generate:
-- "serviceName": Core service offering (e.g. "Cloud Modernization & DevOps Consulting")
-- "keyBenefits": 4 punchy value metrics (e.g. "99.99% Guaranteed SLA Uptime", "38% Cloud Spend Reduction", "Zero-Downtime Migration", "24/7 Managed NOC & Security")
-- "cta": "Book a Discovery Call →"`;
-      categorySchemaProps = `
-  "serviceName": "...",
-  "keyBenefits": [
-    "99.99% Guaranteed SLA Uptime",
-    "35% Cloud Spend Optimization",
-    "Zero-Downtime Migration Architecture",
-    "24/7 Managed NOC & Security Monitoring"
-  ],`;
-    } else if (category === 'product') {
-      categoryGuide = `The user is creating a PRODUCT LAUNCH / SOFTWARE SHOWCASE POST.
-Generate:
-- "productName": Product name
-- "tagline": Punchy product tagline
-- "features": 4 feature cards (e.g. "Instant Data", "Multilingual", "Smart Routing", "CRM Sync")
-- "cta": "Start Free Trial →"`;
-      categorySchemaProps = `
-  "productName": "...",
-  "tagline": "...",
-  "features": [
-    { "title": "Instant Data", "desc": "Real-time responses and insights" },
-    { "title": "Multilingual", "desc": "Connect in 40+ global languages" },
-    { "title": "Smart Routing", "desc": "Automated workflow orchestration" },
-    { "title": "CRM Sync", "desc": "Seamless 2-way native sync" }
-  ],`;
+    // 2. Education & Academy Fellowships
+    if (/\b(fellowship|academy|campus|bootcamp|curriculum|course|students|cohort|admissions)\b/i.test(t)) {
+      return 'education';
     }
 
-    const systemPrompt = `You are an elite B2B social media content strategist and creative director.
-Category Context: ${category.toUpperCase()}
-${categoryGuide}
+    // 3. Career Roadmap & Engineering Ladders
+    if (/\b(roadmap|career ladder|junior to|senior to|principal engineer|career path|levels?)\b/i.test(t)) {
+      return 'career-roadmap';
+    }
 
-General Requirements:
-1. "headline": A commanding, high-impact headline (5-9 words).
-2. "description": A compelling, concise description (35-50 words) suitable for reading on social feeds.
-3. "keyPoints": 3 to 4 actionable takeaways. Keep each point concise (10-14 words max).
-4. "cta": A high-converting Call To Action.
-5. "hashtags": 5 relevant hashtags.
-6. "caption": A ready-to-publish social media caption formatted with headline, description, key takeaways with checkmarks, CTA, hashtags, and company sign-off.
-7. "imagePrompt": A tailored visual prompt for image diffusion models (FLUX / Pollinations).
-   Rules for imagePrompt:
-   - For Hiring: "Professional [Role] sitting at modern ergonomic desk workstation with dual displays showing [Topic] diagrams and code, natural sunlight, sleek contemporary corporate office, high-end photography"
-   - For Education/Internship: "Young ambitious Indian college student holding laptop and study notebook smiling in bright university innovation center, modern campus, cinematic lighting"
-   - For Services: "Futuristic enterprise cloud data center server corridor with neon cyan holographic server network overlay, high-tech server racks, octane render"
-   - For Products: "Sleek modern 3D smartphone on illuminated pedestal with glowing teal and cyan accents, clean studio lighting, octane render"
-   - For Life of Engineer: "Modern clean technology workspace with notebook, laptop, coffee, engineering diagrams, editorial lighting"
-   - For Festivals (Diwali, etc): Traditional golden clay diya oil lamps, marigold garlands, warm bokeh lights, festive celebration.
-   ALWAYS end imagePrompt with: "centered composition, clean studio lighting, 8k resolution, photorealistic, no text, no letters, no watermarks".
+    // 4. Hiring & Talent (High Priority)
+    if (/\b(hiring|we'?re hiring|job|jobs|career|careers|vacancy|vacancies|recruitment|wanted|immediate joiner)\b/i.test(t) ||
+        /\b(engineer|developer|architect|designer|lead)\s+wanted\b/i.test(t)) {
+      return 'hiring';
+    }
 
-Return ONLY a valid JSON object matching this exact schema:
-{
-  "headline": "${isHeadline ? topicOrHeadline : '...'}",
-  "description": "...",
-  "keyPoints": [
-    "First concise point",
-    "Second concise point",
-    "Third concise point"
-  ],
-  "cta": "...",
-  "hashtags": ["#Tag1", "#Tag2", "#Tag3", "#Tag4", "#Tag5"],
-  "caption": "...",
-  "imagePrompt": "...",${categorySchemaProps}
-  "category": "${category}"
-}`;
+    // 5. Enterprise Services & Consulting
+    if (/\b(services?|consulting|migration|modernization|architecture review|managed|soc2|sla|devops audit)\b/i.test(t)) {
+      return 'services';
+    }
 
-    const userPrompt = `Generate complete social media post package and diffusion visual prompt for topic: "${topicOrHeadline}" for company ${companyName}. Category: ${category}.`;
+    // 6. Knowledge, Editorial, Case Study, Thought Leadership
+    if (/\b(how to|why|leaders|case study|before and after|scale|scaling|best practices|framework|guide|editorial|blueprint|lessons learned|deep dive|whitepaper)\b/i.test(t)) {
+      return 'knowledge';
+    }
 
-    for (const model of modelsToTry) {
+    // 7. Product Launch & Software Showcase
+    if (/\b(product|launch|features|app|platform|saas|software|engine|tool|tools|dashboard|copilot|gadget|hardware|v2\.0|release|beta)\b/i.test(t)) {
+      return 'product';
+    }
+
+    return explicitCategory || 'hiring';
+  },
+
+  /**
+   * Builds few-shot learning context from user's previously saved posts and corrections
+   */
+  buildFewShotContext(category, exemplars = [], lessons = '') {
+    if ((!exemplars || exemplars.length === 0) && !lessons) {
+      return '';
+    }
+
+    let lines = [];
+    if (exemplars && exemplars.length > 0) {
+      lines.push('APPROVED POST EXAMPLES FROM PREVIOUS SESSIONS (MATCH THIS USER-PREFERRED STYLE & TONE):');
+      exemplars.forEach((ex, idx) => {
+        lines.push(`\nExample ${idx + 1} (${ex.category ? ex.category.toUpperCase() : 'APPROVED'}${ex.wasCorrected ? ' - USER CORRECTED' : ''}):`);
+        if (ex.headline) lines.push(`- Approved Headline: "${ex.headline}"`);
+        if (ex.tagline) lines.push(`- Approved Tagline: "${ex.tagline}"`);
+        if (Array.isArray(ex.badges) && ex.badges.length > 0) {
+          lines.push(`- Approved Badges: [${ex.badges.map(b => `"${b}"`).join(', ')}]`);
+        }
+        if (Array.isArray(ex.keyPoints) && ex.keyPoints.length > 0) {
+          lines.push(`- Approved Key Points:\n  * ${ex.keyPoints.slice(0, 4).join('\n  * ')}`);
+        }
+        if (ex.role) lines.push(`- Approved Role Title: "${ex.role}"`);
+        if (ex.cta) lines.push(`- Approved CTA: "${ex.cta}"`);
+      });
+    }
+
+    if (lessons) {
+      lines.push('\nUSER CORRECTION LESSONS LEARNED (DO NOT REPEAT PREVIOUS MISTAKES):');
+      lines.push(lessons);
+    }
+
+    return lines.join('\n');
+  },
+
+  /**
+   * Safe JSON extraction with support for Markdown fences and partial repair
+   */
+  extractAndParseJson(text = '') {
+    if (!text || typeof text !== 'string') return null;
+
+    try {
+      return JSON.parse(text.trim());
+    } catch (_) {}
+
+    const fenceMatch = text.match(/```(?:json)?\s*([\s\S]*?)\s*```/i);
+    if (fenceMatch && fenceMatch[1]) {
+      try {
+        return JSON.parse(fenceMatch[1].trim());
+      } catch (_) {}
+    }
+
+    const bracketMatch = text.match(/\{[\s\S]*\}/);
+    if (bracketMatch) {
+      try {
+        return JSON.parse(bracketMatch[0]);
+      } catch (_) {
+        try {
+          const repaired = bracketMatch[0]
+            .replace(/,\s*([}\]])/g, '$1')
+            .replace(/(['"])?([a-zA-Z0-9_]+)(['"])?:/g, '"$2":');
+          return JSON.parse(repaired);
+        } catch (_) {
+          return null;
+        }
+      }
+    }
+
+    return null;
+  },
+
+  /**
+   * Generates structured dual-output content:
+   * Primary route: Secure FastAPI Backend endpoint (/api/content/generate-groq)
+   * Fallback route: Custom user key from localStorage (if backend offline)
+   */
+  async generatePostAndImagePrompt(
+    topicOrHeadline = '',
+    brand = {},
+    isHeadline = false,
+    explicitCategory = null,
+    userConstraints = {},
+    selectionMode = 'auto',
+    manualTemplateId = null
+  ) {
+    const activeCategory = selectionMode === 'manual'
+      ? (explicitCategory || this.detectTopicCategory(topicOrHeadline))
+      : (explicitCategory || null);
+
+    // ── ROUTE 1: FASTAPI BACKEND (PRIMARY & SECURE) ──
+    try {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 90000);
+
+      const res = await fetch('/api/content/generate-groq', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          topic: topicOrHeadline,
+          category: activeCategory,
+          selection_mode: selectionMode,
+          manual_template_id: manualTemplateId,
+          brand,
+          is_headline: isHeadline,
+          user_constraints: userConstraints
+        }),
+        signal: controller.signal
+      });
+
+      clearTimeout(timeoutId);
+
+      if (res.ok) {
+        const result = await res.json();
+        if (result.success && result.data) {
+          return {
+            success: true,
+            model_used: result.model_used || result.data?.model_used || DEFAULT_GROQ_MODEL,
+            data: result.data,
+            dual_output: result.dual_output
+          };
+        }
+        return {
+          success: false,
+          model_used: result.model_used || DEFAULT_GROQ_MODEL,
+          error: result.error || 'Groq content generation failed validation.'
+        };
+      }
+      return {
+        success: false,
+        error: `Backend Groq endpoint returned HTTP ${res.status}`
+      };
+    } catch (backendErr) {
+      console.warn('Backend Groq endpoint unreachable or timed out:', backendErr.message);
+      if (backendErr.name === 'AbortError') {
+        return { success: false, error: 'Groq request timed out (rate-limit retry window exceeded). Please retry this row.' };
+      }
+    }
+
+    // ── ROUTE 2: CLIENT-SIDE FALLBACK (ONLY IF USER CONFIGURED LOCAL KEY) ──
+    const localKey = (typeof localStorage !== 'undefined' && localStorage.getItem('postcraft_groq_api_key')) || '';
+    if (!localKey) {
+      return { success: false, error: 'Groq generation failed. Ensure backend service is running on port 8000.' };
+    }
+
+    const parsedBrief = parseNaturalLanguageBrief(topicOrHeadline, activeCategory);
+    if (parsedBrief.requiresClarification) {
+      return {
+        success: true,
+        data: {
+          category: activeCategory,
+          detected_category: activeCategory,
+          requires_clarification: true,
+          clarification_question: parsedBrief.clarificationQuestion,
+          interpreted_intent: parsedBrief.interpretedIntent,
+          extracted_subject: '',
+          missing_information: parsedBrief.missingInfo,
+          headline: '',
+          description: '',
+          keyPoints: [],
+          cta: ''
+        },
+        dual_output: {
+          category: activeCategory,
+          detected_category: activeCategory,
+          requires_clarification: true,
+          clarification_question: parsedBrief.clarificationQuestion,
+          interpreted_intent: parsedBrief.interpretedIntent,
+          extracted_subject: '',
+          missing_information: parsedBrief.missingInfo,
+          poster_content: null,
+          linkedin_caption: null
+        }
+      };
+    }
+
+    let exemplars = [];
+    let lessons = '';
+    try {
+      exemplars = storageService.getExemplars(activeCategory) || [];
+      lessons = storageService.getLessonsLearned(activeCategory) || '';
+    } catch (_) {}
+    const fewShotContext = this.buildFewShotContext(activeCategory, exemplars, lessons);
+
+    const systemPrompt = buildGroqSystemPrompt(activeCategory);
+    const userPrompt = buildGroqUserPrompt(topicOrHeadline, activeCategory, brand, fewShotContext, userConstraints);
+
+    const candidateModels = [
+      DEFAULT_GROQ_MODEL,
+      'qwen/qwen3.8-27b',
+      'openai/gpt-oss-120b',
+      'openai/gpt-oss-20b'
+    ];
+
+    for (const model of candidateModels) {
       try {
         const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), 9000);
+        const timeoutId = setTimeout(() => controller.abort(), 16000);
 
         const response = await fetch('https://api.groq.com/openai/v1/chat/completions', {
           method: 'POST',
           headers: {
-            'Authorization': `Bearer ${apiKey}`,
+            'Authorization': `Bearer ${localKey}`,
             'Content-Type': 'application/json'
           },
-          signal: controller.signal,
           body: JSON.stringify({
             model,
             messages: [
               { role: 'system', content: systemPrompt },
               { role: 'user', content: userPrompt }
             ],
-            temperature: 0.6,
-            max_tokens: 2500
-          })
+            temperature: 0.45,
+            max_tokens: 1800,
+            response_format: { type: 'json_object' }
+          }),
+          signal: controller.signal
         });
 
         clearTimeout(timeoutId);
 
-        if (!response.ok) {
-          const errData = await response.json().catch(() => ({}));
-          console.warn(`Groq error with model ${model}:`, errData);
-          continue; // try next model
-        }
+        if (!response.ok) continue;
 
         const data = await response.json();
-        const content = data.choices?.[0]?.message?.content || '';
+        const rawContent = data.choices?.[0]?.message?.content || '';
+        const parsed = this.extractAndParseJson(rawContent);
 
-        // Extract JSON from response (in case of markdown fences)
-        const jsonMatch = content.match(/\{[\s\S]*\}/);
-        if (!jsonMatch) {
-          continue;
-        }
+        if (!parsed) continue;
 
-        const parsed = JSON.parse(jsonMatch[0]);
-        const finalHeadline = isHeadline ? topicOrHeadline : (parsed.headline || topicOrHeadline);
-        const finalDesc = parsed.description || '';
-        const finalKp = Array.isArray(parsed.keyPoints) ? parsed.keyPoints : [];
-        const finalCta = parsed.cta || 'Explore More';
-        const finalTags = Array.isArray(parsed.hashtags) ? parsed.hashtags : [];
-        const finalCaption = parsed.caption || `${finalHeadline}\n\n${finalDesc}\n\nKey Takeaways:\n${finalKp.map(kp => `✓ ${kp}`).join('\n')}\n\n💬 ${finalCta}\n\n${finalTags.join(' ')}\n\n—\nFollow ${companyName} for more insights.`;
+        const normalizedDual = normalizeDualOutput(parsed, topicOrHeadline, activeCategory, brand);
+        const legacyData = toLegacyPostFormat(normalizedDual, topicOrHeadline, brand);
 
         return {
           success: true,
-          data: {
-            topic: topicOrHeadline,
-            formattedTopic: topicOrHeadline,
-            headline: finalHeadline,
-            description: finalDesc,
-            keyPoints: finalKp,
-            cta: finalCta,
-            hashtags: finalTags,
-            caption: finalCaption,
-            imagePrompt: parsed.imagePrompt || `${finalHeadline}, professional photography, clean studio lighting, 8k resolution, no text`,
-            category: parsed.category || category,
-            // Hiring specific fields
-            role: parsed.role || finalHeadline,
-            experience: parsed.experience || '2 - 5 Years',
-            location: parsed.location || 'Bengaluru / Remote',
-            salary: parsed.salary || '₹10 - 18 LPA',
-            fresherSalary: parsed.fresherSalary || '₹5 - 7 LPA',
-            jobType: parsed.jobType || 'Full-Time | Immediate',
-            techStack: Array.isArray(parsed.techStack) ? parsed.techStack : [],
-            requirements: Array.isArray(parsed.requirements) ? parsed.requirements : finalKp,
-            // Education / Internship fields
-            programTitle: parsed.programTitle || finalHeadline,
-            months: Array.isArray(parsed.months) ? parsed.months : null,
-            kicker: parsed.kicker || '',
-            features: Array.isArray(parsed.features) ? parsed.features : null,
-            pillars: Array.isArray(parsed.pillars) ? parsed.pillars : null,
-            // Career roadmap fields
-            roleTitle: parsed.roleTitle || finalHeadline,
-            stages: Array.isArray(parsed.stages) ? parsed.stages : null,
-            quote: parsed.quote || '',
-            // Services / Product fields
-            serviceName: parsed.serviceName || finalHeadline,
-            keyBenefits: Array.isArray(parsed.keyBenefits) ? parsed.keyBenefits : null,
-            productName: parsed.productName || finalHeadline,
-            tagline: parsed.tagline || finalDesc,
-            source: 'groq'
-          }
+          data: legacyData,
+          dual_output: normalizedDual
         };
-
       } catch (err) {
-        console.warn(`Groq attempt failed for ${model}:`, err);
+        console.warn(`Local key fallback failed for ${model}:`, err.message);
       }
     }
 

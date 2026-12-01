@@ -71,14 +71,23 @@ export async function renderPosterBackground({
     const dy = (height - dh) / 2;
     ctx.drawImage(bgImg, dx, dy, dw, dh);
 
-    // Dynamic Translucent Scrim - keeps background photo vivid and provides pristine contrast for floating typography!
-    const baseAlpha = post?.bgOverlayOpacity ?? 0.38;
+    // Cinematic Dual-Zone Atmospheric Scrim
+    // Darkens top & bottom background zones so typography and floating UI elements pop with 100% legibility
+    const effectiveAlpha = Math.max(0.55, post?.bgOverlayOpacity ?? 0.60);
     const scrim = ctx.createLinearGradient(0, 0, 0, height);
-    scrim.addColorStop(0, `rgba(15, 23, 42, ${baseAlpha * 0.45})`);
-    scrim.addColorStop(0.4, `rgba(15, 23, 42, ${baseAlpha * 0.65})`);
-    scrim.addColorStop(0.8, `rgba(15, 23, 42, ${baseAlpha * 0.88})`);
-    scrim.addColorStop(1, `rgba(15, 23, 42, ${Math.min(0.92, baseAlpha * 1.20)})`);
+    scrim.addColorStop(0, `rgba(15, 23, 42, ${Math.min(0.88, effectiveAlpha * 1.20)})`);
+    scrim.addColorStop(0.35, `rgba(15, 23, 42, ${Math.min(0.82, effectiveAlpha * 1.05)})`);
+    scrim.addColorStop(0.60, `rgba(15, 23, 42, ${Math.min(0.70, effectiveAlpha * 0.85)})`);
+    scrim.addColorStop(0.85, `rgba(15, 23, 42, ${Math.min(0.95, effectiveAlpha * 1.30)})`);
+    scrim.addColorStop(1, `rgba(15, 23, 42, 0.98)`);
     ctx.fillStyle = scrim;
+    ctx.fillRect(0, 0, width, height);
+
+    // Subtle ambient color-grade tone: soft teal wash bridging cold neon UI with warm photo
+    const toneGrad = ctx.createRadialGradient(width / 2, height * 0.45, 100, width / 2, height * 0.45, width * 0.75);
+    toneGrad.addColorStop(0, 'rgba(0, 128, 128, 0.12)');
+    toneGrad.addColorStop(1, 'rgba(15, 23, 42, 0.35)');
+    ctx.fillStyle = toneGrad;
     ctx.fillRect(0, 0, width, height);
 
     ctx.restore();
@@ -177,157 +186,29 @@ export function drawWarpMesh(ctx, width, height, color = 'rgba(0, 128, 128, 0.07
  * Types: 'lantern' | 'bulb' | 'star' | 'diya' | 'bell' | 'beads'
  * Matches the user's festive hand-drawn sketch of hanging lights & ornaments
  */
-function drawHangingOrnament(ctx, x, y, type, primaryColor, glowColor, scale = 1.0) {
-  ctx.save();
-  ctx.translate(x, y);
-  ctx.scale(scale, scale);
+export function getLayoutMetrics(width, height) {
+  const isLandscape = width > height;
+  const isSquare = Math.abs(width - height) < 50;
+  const isStory = height / width > 1.7;
+  const isPortrait = !isLandscape && !isSquare && !isStory;
+  
+  const scale = width / 1080;
+  const padX = Math.round(width * (isLandscape ? 0.05 : 0.06));
+  const padY = Math.round(height * (isLandscape ? 0.045 : 0.04));
+  const contentW = width - (padX * 2);
 
-  if (type === 'lantern') {
-    // 1. Festive Lantern / Pendant
-    ctx.fillStyle = primaryColor;
-    ctx.fillRect(-4, -2, 8, 3);
-
-    const grad = ctx.createRadialGradient(0, 5, 1, 0, 5, 8);
-    grad.addColorStop(0, '#FFFFFF');
-    grad.addColorStop(0.35, glowColor);
-    grad.addColorStop(1, primaryColor);
-
-    ctx.shadowColor = glowColor;
-    ctx.shadowBlur = 8;
-    ctx.fillStyle = grad;
-    ctx.beginPath();
-    ctx.moveTo(0, 0);
-    ctx.lineTo(6, 4);
-    ctx.lineTo(4, 11);
-    ctx.lineTo(0, 13);
-    ctx.lineTo(-4, 11);
-    ctx.lineTo(-6, 4);
-    ctx.closePath();
-    ctx.fill();
-    ctx.shadowBlur = 0;
-
-    // Bottom droplet
-    ctx.fillStyle = primaryColor;
-    ctx.beginPath();
-    ctx.arc(0, 16, 2, 0, Math.PI * 2);
-    ctx.fill();
-
-  } else if (type === 'bulb') {
-    // 2. Glowing Fairy Light Bulb
-    ctx.fillStyle = primaryColor;
-    ctx.fillRect(-2.5, -2, 5, 3);
-
-    const bulbGrad = ctx.createRadialGradient(-1, 3, 1, 0, 5, 7);
-    bulbGrad.addColorStop(0, '#FFFFFF');
-    bulbGrad.addColorStop(0.45, glowColor);
-    bulbGrad.addColorStop(1, primaryColor);
-
-    ctx.shadowColor = glowColor;
-    ctx.shadowBlur = 9;
-    ctx.fillStyle = bulbGrad;
-    ctx.beginPath();
-    ctx.arc(0, 5, 6, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.shadowBlur = 0;
-
-    // Filament center
-    ctx.fillStyle = '#FFFFFF';
-    ctx.beginPath();
-    ctx.arc(-1, 3.5, 1.6, 0, Math.PI * 2);
-    ctx.fill();
-
-  } else if (type === 'star') {
-    // 3. 4-Point Diamond Sparkle Star
-    ctx.shadowColor = glowColor;
-    ctx.shadowBlur = 8;
-    ctx.fillStyle = glowColor;
-    ctx.beginPath();
-    ctx.moveTo(0, -9);
-    ctx.quadraticCurveTo(0, 0, 7, 0);
-    ctx.quadraticCurveTo(0, 0, 0, 9);
-    ctx.quadraticCurveTo(0, 0, -7, 0);
-    ctx.quadraticCurveTo(0, 0, 0, -9);
-    ctx.closePath();
-    ctx.fill();
-    ctx.shadowBlur = 0;
-
-    ctx.fillStyle = '#FFFFFF';
-    ctx.beginPath();
-    ctx.arc(0, 0, 2, 0, Math.PI * 2);
-    ctx.fill();
-
-  } else if (type === 'diya') {
-    // 4. Festive Diya / Lamp bowl
-    ctx.fillStyle = primaryColor;
-    ctx.beginPath();
-    ctx.ellipse(0, 5, 7, 3.5, 0, 0, Math.PI);
-    ctx.fill();
-
-    // Flame
-    const flameGrad = ctx.createLinearGradient(0, 4, 0, -5);
-    flameGrad.addColorStop(0, '#EF4444');
-    flameGrad.addColorStop(0.4, glowColor);
-    flameGrad.addColorStop(1, '#FFFFFF');
-
-    ctx.shadowColor = glowColor;
-    ctx.shadowBlur = 8;
-    ctx.fillStyle = flameGrad;
-    ctx.beginPath();
-    ctx.moveTo(0, -5);
-    ctx.quadraticCurveTo(3, 1, 0, 4);
-    ctx.quadraticCurveTo(-3, 1, 0, -5);
-    ctx.closePath();
-    ctx.fill();
-    ctx.shadowBlur = 0;
-
-  } else if (type === 'bell') {
-    // 5. Festive Bell / Drop Pendant
-    ctx.strokeStyle = primaryColor;
-    ctx.lineWidth = 1.2;
-    ctx.strokeRect(-2, -2, 4, 2);
-
-    ctx.fillStyle = glowColor;
-    ctx.beginPath();
-    ctx.moveTo(0, 0);
-    ctx.quadraticCurveTo(4, 2, 5, 8);
-    ctx.lineTo(-5, 8);
-    ctx.quadraticCurveTo(-4, 2, 0, 0);
-    ctx.closePath();
-    ctx.fill();
-
-    ctx.fillStyle = primaryColor;
-    ctx.beginPath();
-    ctx.arc(0, 11, 2, 0, Math.PI * 2);
-    ctx.fill();
-
-  } else {
-    // 6. Bead Cluster / Toran Motif
-    ctx.fillStyle = glowColor;
-    ctx.beginPath();
-    ctx.arc(0, 2, 3, 0, Math.PI * 2);
-    ctx.arc(0, 8, 4, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.fillStyle = primaryColor;
-    ctx.beginPath();
-    ctx.arc(0, 14, 2.2, 0, Math.PI * 2);
-    ctx.fill();
-  }
-
-  ctx.restore();
+  return {
+    isLandscape,
+    isSquare,
+    isStory,
+    isPortrait,
+    scale,
+    padX,
+    padY,
+    contentW
+  };
 }
 
-/**
- * 2. Top Branding Bar (Solid White Background across top + Undulating Wave Boundary + Logo & Category Pill)
- * 
- * Requirement:
- * - "top also like bottom okay see the second image"
- * - Full-width clean white header background (#FFFFFF) starting from top of canvas
- * - Bottom boundary of top bar follows an organic undulating wave curve matching user's sketch
- * - Rhythmic decorative hanging strings & ornaments (lights, lanterns, sparkles, diyas) matching user sketch
- * - Logo and category pill badge rendered crisply on the white header
- * - Returns contentTopY with ample clearance so headlines never collide
- */
 export function renderStandardTopBar({
   ctx,
   width,
@@ -342,169 +223,94 @@ export function renderStandardTopBar({
   accentColor = TEAL_PRIMARY
 }) {
   ctx.save();
-
-  const footerStyle = post?.footerStyle || 'lights'; // 'lights' (default) | 'wave' | 'straight'
+  const hasBg = Boolean(ctx.__hasBackgroundImage);
   const headerY = padY;
-  const headerH = isLandscape ? 48 : 62;
+  const headerH = isLandscape ? 56 : 72;
+  const barBottomY = headerY + headerH;
 
-  // Wave parameters for rhythmic undulating curve across canvas width (matching bottom wave)
-  const waveCycles = isLandscape ? 4.5 : 3.5;
-  const waveAmp = isLandscape ? 8 : 12;
-  const topWaveBaseY = headerY + headerH + (isLandscape ? 10 : 16);
-
-  const getTopWaveY = (x) => {
-    if (footerStyle === 'straight') return topWaveBaseY;
-    return topWaveBaseY + Math.sin((x / width) * Math.PI * 2 * waveCycles) * waveAmp;
-  };
-
-  // 1. Fill Solid Clean White Header Background (#FFFFFF) from top of canvas to the wave curve
+  // 1. Sleek Modern Header Background
   ctx.save();
-  ctx.beginPath();
-  ctx.moveTo(0, 0);
-  ctx.lineTo(width, 0);
-  ctx.lineTo(width, getTopWaveY(width));
-  const step = 4;
-  for (let x = width; x >= 0; x -= step) {
-    ctx.lineTo(x, getTopWaveY(x));
+  if (hasBg) {
+    drawRoundRect(ctx, padX - 8, headerY - 8, (width - (padX * 2)) + 16, headerH + 16, 16);
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.72)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(45, 212, 191, 0.25)';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+  } else {
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, width, barBottomY);
+    ctx.beginPath();
+    ctx.moveTo(0, barBottomY);
+    ctx.lineTo(width, barBottomY);
+    ctx.strokeStyle = 'rgba(0, 128, 128, 0.14)';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
   }
-  ctx.closePath();
-  ctx.fillStyle = '#FFFFFF';
-  ctx.shadowColor = 'rgba(0, 0, 0, 0.14)';
-  ctx.shadowBlur = 14;
-  ctx.shadowOffsetY = 3;
-  ctx.fill();
-  ctx.shadowBlur = 0;
   ctx.restore();
 
-  // 2. Decorative Wave Divider Line on bottom edge of white header
-  ctx.save();
-  ctx.beginPath();
-  ctx.moveTo(0, getTopWaveY(0));
-  for (let x = step; x <= width; x += step) {
-    ctx.lineTo(x, getTopWaveY(x));
-  }
-  ctx.strokeStyle = accentColor;
-  ctx.lineWidth = 2.2;
-  ctx.stroke();
-
-  // Delicate secondary echo line
-  ctx.beginPath();
-  ctx.moveTo(0, getTopWaveY(0) - 3);
-  for (let x = step; x <= width; x += step) {
-    ctx.lineTo(x, getTopWaveY(x) - 3);
-  }
-  ctx.strokeStyle = 'rgba(0, 128, 128, 0.20)';
-  ctx.lineWidth = 1.0;
-  ctx.stroke();
-  ctx.restore();
-
-  // 3. Hanging Strings & Decorative Ornaments (Matching user sketch & bottom bar)
-  if (footerStyle === 'lights') {
-    const isFestival = style?.category === 'festivals' ||
-      (post?.headline || '').toLowerCase().includes('diwali') ||
-      (post?.tagline || '').toLowerCase().includes('festival') ||
-      (post?.theme || '').toLowerCase().includes('festive');
-
-    const ornPrimary = isFestival ? '#D97706' : accentColor;
-    const ornGlow = isFestival ? '#FBBF24' : '#2DD4BF';
-
-    const numDrops = isLandscape ? 10 : 8;
-    const topStringLenList = isLandscape
-      ? [8, 14, 6, 12, 8, 16, 6, 12, 8, 14]
-      : [12, 20, 10, 18, 14, 22, 10, 16];
-
-    const ornamentTypes = ['bulb', 'star', 'lantern', 'bell', 'diya', 'star', 'bulb', 'beads'];
-    const ornScale = isLandscape ? 0.62 : 0.80;
-
-    for (let i = 0; i < numDrops; i++) {
-      const dropX = width * (0.06 + (i * (0.88 / (numDrops - 1))));
-      const dropStartY = getTopWaveY(dropX);
-      const dropLen = topStringLenList[i % topStringLenList.length];
-      const dropEndY = dropStartY + dropLen;
-
-      // Anchor bead on the wave line
-      ctx.fillStyle = ornPrimary;
-      ctx.beginPath();
-      ctx.arc(dropX, dropStartY, isLandscape ? 2.0 : 2.5, 0, Math.PI * 2);
-      ctx.fill();
-
-      // Slender vertical hanging string
-      ctx.strokeStyle = isFestival ? 'rgba(217, 119, 6, 0.45)' : 'rgba(0, 128, 128, 0.38)';
-      ctx.lineWidth = 1.2;
-      ctx.beginPath();
-      ctx.moveTo(dropX, dropStartY);
-      ctx.lineTo(dropX, dropEndY);
-      ctx.stroke();
-
-      // Draw hanging ornament
-      const ornType = ornamentTypes[i % ornamentTypes.length];
-      drawHangingOrnament(ctx, dropX, dropEndY, ornType, ornPrimary, ornGlow, ornScale);
-    }
-  }
-
-  // 4. Company Logo (top-left on white header)
+  // 2. Company Logo (Top-Left)
   if (logoImg && typeof logoImg === 'object' && logoImg.width) {
-    const scale = Math.min((headerH - 8) / logoImg.height, 220 / logoImg.width);
+    const maxLogoH = headerH - 12;
+    const maxLogoW = isLandscape ? 220 : 260;
+    const scale = Math.min(maxLogoH / logoImg.height, maxLogoW / logoImg.width);
     const lw = logoImg.width * scale;
     const lh = logoImg.height * scale;
-    ctx.drawImage(logoImg, padX, headerY + (headerH - lh) / 2, lw, lh);
+    const logoY = headerY + (headerH - lh) / 2;
+    ctx.drawImage(logoImg, padX, logoY, lw, lh);
   } else {
     const compName = (brand?.companyName || 'INFINITETECH AI').toUpperCase();
-    ctx.font = `900 ${isLandscape ? 17 : 22}px "Outfit", "Plus Jakarta Sans", sans-serif`;
+    ctx.font = `900 ${isLandscape ? 18 : 22}px "Outfit", "Plus Jakarta Sans", sans-serif`;
 
     // Glowing Teal Status Dot
     ctx.beginPath();
-    ctx.arc(padX + 10, headerY + headerH / 2, 6, 0, Math.PI * 2);
-    ctx.fillStyle = TEAL_PRIMARY;
-    ctx.shadowColor = 'rgba(0, 128, 128, 0.40)';
-    ctx.shadowBlur = 8;
+    ctx.arc(padX + 8, headerY + headerH / 2, 5.5, 0, Math.PI * 2);
+    ctx.fillStyle = hasBg ? '#2DD4BF' : TEAL_PRIMARY;
     ctx.fill();
-    ctx.shadowBlur = 0;
 
-    ctx.fillStyle = TEXT_DARK;
+    ctx.fillStyle = hasBg ? '#FFFFFF' : TEXT_DARK;
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
-    ctx.fillText(compName, padX + 24, headerY + headerH / 2);
+    ctx.fillText(compName, padX + 22, headerY + headerH / 2);
   }
 
-  // 5. Category Pill Badge (top-right on white header)
-  const category = (style?.category || 'general').toUpperCase();
-  const badgeText = (style?.badge || (category === 'HIRING' ? "WE'RE HIRING" : category === 'PRODUCT' ? 'PRODUCT SHOWCASE' : category)).toUpperCase();
-  ctx.font = `900 ${isLandscape ? 14 : 18}px "Outfit", sans-serif`;
-  const pillW = ctx.measureText(badgeText).width + 36;
-  const pillH = isLandscape ? 38 : 46;
+  // 3. Category Pill Badge (Top-Right)
+  const category = (post?.category || style?.category || 'general').toUpperCase();
+  let badgeText = (post?.headlinePrefix || style?.badge || '').toUpperCase();
+  if (!badgeText) {
+    if (category.includes('HIRING')) badgeText = "WE'RE HIRING";
+    else if (category.includes('PRODUCT')) badgeText = 'PRODUCT LAUNCH';
+    else if (category.includes('FESTIVAL')) badgeText = 'FESTIVE GREETING';
+    else if (category.includes('SERVICE')) badgeText = 'ENTERPRISE SERVICES';
+    else if (category.includes('EDUCATION')) badgeText = 'CURRICULUM SPOTLIGHT';
+    else if (category.includes('ROADMAP')) badgeText = 'CAREER TIMELINE';
+    else badgeText = 'EXECUTIVE INSIGHT';
+  }
+
+  ctx.font = `800 ${isLandscape ? 12 : 14}px "Outfit", sans-serif`;
+  const pillW = ctx.measureText(badgeText).width + (isLandscape ? 26 : 32);
+  const pillH = isLandscape ? 34 : 40;
   const pillY = headerY + (headerH - pillH) / 2;
   const pillX = width - padX - pillW;
 
   drawRoundRect(ctx, pillX, pillY, pillW, pillH, pillH / 2);
-  ctx.fillStyle = TEAL_BG_TINT;
+  ctx.fillStyle = hasBg ? 'rgba(0, 128, 128, 0.32)' : TEAL_BG_TINT;
   ctx.fill();
-  ctx.strokeStyle = TEAL_PRIMARY;
-  ctx.lineWidth = 1.6;
+  ctx.strokeStyle = hasBg ? '#2DD4BF' : TEAL_PRIMARY;
+  ctx.lineWidth = 1.2;
   ctx.stroke();
 
-  ctx.fillStyle = TEAL_PRIMARY;
+  ctx.fillStyle = hasBg ? '#2DD4BF' : TEAL_PRIMARY;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText(badgeText, pillX + pillW / 2, pillY + pillH / 2);
 
   ctx.restore();
 
-  const contentTopY = topWaveBaseY + waveAmp + (isLandscape ? 22 : 36);
+  const contentTopY = barBottomY + (isLandscape ? 18 : 28);
   return { headerH, contentTopY };
 }
 
-/**
- * 3. Bottom Footer Bar (Solid White Background across bottom + Dynamic Call To Action)
- * 
- * Requirement:
- * - "every templete bottom should be bg white and txt should be call to action okay that i want the call to action should be editable okay"
- * - "this bottom start link stright line see the scond image okay link that i want"
- * - Full-width clean white footer background (#FFFFFF) starting with an undulating wave curve
- * - Rhythmic decorative hanging strings & ornaments (lights, lanterns, sparkles, diyas) matching user sketch
- * - Prominent editable Call To Action (from post.cta / post.ctaText)
- * - Zero overlap: dynamic collision protection & 2-tier stacked mode for long CTAs
- */
 export function renderStandardBottomBar({
   ctx,
   width,
@@ -519,246 +325,81 @@ export function renderStandardBottomBar({
   accentColor = TEAL_PRIMARY
 }) {
   ctx.save();
+  const hasBg = Boolean(ctx.__hasBackgroundImage);
 
-  // 1. Resolve Editable Call to Action & Contact Details first
+  // 1. Resolve Editable Call to Action & Contact Details
   let rawCta = (post?.cta || post?.ctaText || '').trim();
   if (!rawCta || rawCta.startsWith('#')) {
-    rawCta = post?.cta || 'Apply Now';
+    rawCta = post?.source === 'groq' ? '' : 'Learn More →';
   }
   const btnText = rawCta.toUpperCase();
 
-  const rawWebsite = (post?.website || post?.websiteUrl || brand?.website || 'www.infinitetechai.com').replace(/^https?:\/\//, '');
-  const rawPhone = (post?.phone || brand?.phone || '+91 99765 63210');
-  const contactText = `${rawWebsite}   |   ${rawPhone}`;
+  const rawWebsite = (post?.website || post?.websiteUrl || brand?.websiteUrl || brand?.website || '')
+    .replace(/^https?:\/\//, '')
+    .replace(/\/$/, '')
+    .trim();
 
-  const availW = width - (padX * 2);
+  const actualFooterH = isLandscape ? 68 : 84;
+  const footerTop = height - actualFooterH;
 
-  // Layout mode check
-  const isLongCta = btnText.length > 28 || (btnText.length > 20 && isLandscape);
-
-  // 2. Footer Elevation & Wave Curve (Matching user's sketch)
-  const footerStyle = post?.footerStyle || 'lights'; // 'lights' (default) | 'wave' | 'straight'
-  const footerTop = Math.round(footerY - (isLandscape ? 14 : 22));
-  const footerH = height - footerTop;
-
-  const waveCycles = isLandscape ? 4.5 : 3.5;
-  const waveAmp = isLandscape ? 10 : 15;
-  const waveBaseY = footerTop;
-
-  const getWaveY = (x) => {
-    if (footerStyle === 'straight') return footerTop;
-    return waveBaseY + Math.sin((x / width) * Math.PI * 2 * waveCycles) * waveAmp;
-  };
-
-  // 2a. Fill Solid Clean White Footer Background below the wave curve
+  // 2. Footer Background (Clean Minimalist Separation)
   ctx.save();
-  ctx.beginPath();
-  ctx.moveTo(0, height);
-  ctx.lineTo(0, getWaveY(0));
-  const step = 4;
-  for (let x = step; x <= width; x += step) {
-    ctx.lineTo(x, getWaveY(x));
-  }
-  ctx.lineTo(width, height);
-  ctx.closePath();
-  ctx.fillStyle = '#FFFFFF';
-  ctx.shadowColor = 'rgba(0, 0, 0, 0.14)';
-  ctx.shadowBlur = 14;
-  ctx.shadowOffsetY = -3;
-  ctx.fill();
-  ctx.shadowBlur = 0;
-  ctx.restore();
-
-  // 2b. Decorative Wave Divider Line on top of white footer
-  ctx.save();
-  ctx.beginPath();
-  ctx.moveTo(0, getWaveY(0));
-  for (let x = step; x <= width; x += step) {
-    ctx.lineTo(x, getWaveY(x));
-  }
-  ctx.strokeStyle = accentColor;
-  ctx.lineWidth = 2.2;
-  ctx.stroke();
-
-  // Delicate secondary echo line
-  ctx.beginPath();
-  ctx.moveTo(0, getWaveY(0) + 3);
-  for (let x = step; x <= width; x += step) {
-    ctx.lineTo(x, getWaveY(x) + 3);
-  }
-  ctx.strokeStyle = 'rgba(0, 128, 128, 0.20)';
-  ctx.lineWidth = 1.0;
-  ctx.stroke();
-  ctx.restore();
-
-  // 2c. Hanging Strings & Decorative Ornaments (Matching user sketch)
-  if (footerStyle === 'lights') {
-    const isFestival = style?.category === 'festivals' ||
-      (post?.headline || '').toLowerCase().includes('diwali') ||
-      (post?.tagline || '').toLowerCase().includes('festival') ||
-      (post?.theme || '').toLowerCase().includes('festive');
-
-    const ornPrimary = isFestival ? '#D97706' : accentColor;
-    const ornGlow = isFestival ? '#FBBF24' : '#2DD4BF';
-
-    const numDrops = isLandscape ? 10 : 8;
-    const stringLenList = isLandscape
-      ? [12, 20, 10, 18, 14, 22, 10, 16, 12, 20]
-      : [18, 30, 16, 28, 20, 32, 16, 26];
-
-    const ornamentTypes = ['lantern', 'bulb', 'star', 'beads', 'diya', 'bell', 'star', 'lantern', 'bulb', 'beads'];
-
-    // Safe ceiling so hanging ornaments never touch CTA buttons
-    const ctaTopBoundary = isLongCta
-      ? footerTop + (isLandscape ? 36 : 46)
-      : footerTop + (isLandscape ? 42 : 52);
-    const maxDropAllowed = ctaTopBoundary - (isLandscape ? 8 : 12);
-    const ornScale = isLandscape ? 0.72 : 0.92;
-
-    for (let i = 0; i < numDrops; i++) {
-      const dropX = width * (0.06 + (i * (0.88 / (numDrops - 1))));
-      const dropStartY = getWaveY(dropX);
-      let dropLen = stringLenList[i % stringLenList.length];
-
-      if (dropStartY + dropLen + 16 > maxDropAllowed) {
-        dropLen = Math.max(6, maxDropAllowed - dropStartY - 16);
-      }
-      const dropEndY = dropStartY + dropLen;
-
-      // Anchor bead on the wave line
-      ctx.fillStyle = ornPrimary;
-      ctx.beginPath();
-      ctx.arc(dropX, dropStartY, isLandscape ? 2.2 : 2.8, 0, Math.PI * 2);
-      ctx.fill();
-
-      // Slender vertical hanging string
-      ctx.strokeStyle = isFestival ? 'rgba(217, 119, 6, 0.50)' : 'rgba(0, 128, 128, 0.42)';
-      ctx.lineWidth = 1.3;
-      ctx.beginPath();
-      ctx.moveTo(dropX, dropStartY);
-      ctx.lineTo(dropX, dropEndY);
-      ctx.stroke();
-
-      // Draw hanging ornament
-      const ornType = ornamentTypes[i % ornamentTypes.length];
-      drawHangingOrnament(ctx, dropX, dropEndY, ornType, ornPrimary, ornGlow, ornScale);
-    }
-  }
-
-  // 3. Render Call to Action & Contact Info with Zero Collision
-  if (isLongCta) {
-    // ── STACKED 2-TIER FOOTER (Ideal for sentence-length CTAs) ──
-    const tier1H = isLandscape ? 36 : 44;
-    const tier1Y = footerTop + (isLandscape ? 36 : 46);
-
-    // Call to Action Banner across width
-    drawRoundRect(ctx, padX, tier1Y, availW, tier1H, tier1H / 2);
-    const ctaGrad = ctx.createLinearGradient(padX, tier1Y, padX + availW, tier1Y + tier1H);
-    ctaGrad.addColorStop(0, TEAL_PRIMARY);
-    ctaGrad.addColorStop(1, TEAL_LIGHT);
-    ctx.fillStyle = ctaGrad;
-    ctx.shadowColor = 'rgba(0, 128, 128, 0.30)';
-    ctx.shadowBlur = 12;
-    ctx.shadowOffsetY = 3;
+  if (hasBg) {
+    drawRoundRect(ctx, padX - 8, footerTop - 4, (width - (padX * 2)) + 16, actualFooterH, 16);
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.78)';
     ctx.fill();
-    ctx.shadowBlur = 0;
-
-    // Dynamically fit CTA text inside banner
-    let ctaFs = isLandscape ? 15 : 18;
-    ctx.font = `900 ${ctaFs}px "Outfit", sans-serif`;
-    while (ctx.measureText(`👉   ${btnText}   ➔`).width > availW - 36 && ctaFs > 11) {
-      ctaFs -= 1;
-      ctx.font = `900 ${ctaFs}px "Outfit", sans-serif`;
-    }
-
-    ctx.fillStyle = '#FFFFFF';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(`👉   ${btnText}   ➔`, padX + availW / 2, tier1Y + tier1H / 2);
-
-    // Tier 2: Clean contact info line below CTA banner on white background
-    const tier2Y = tier1Y + tier1H + (isLandscape ? 12 : 16);
-    ctx.font = `700 ${isLandscape ? 13 : 16}px "Plus Jakarta Sans", sans-serif`;
-    ctx.fillStyle = TEXT_DARK;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(`🌐  ${rawWebsite}      •      📞  ${rawPhone}`, padX + availW / 2, tier2Y);
-
+    ctx.strokeStyle = 'rgba(45, 212, 191, 0.20)';
+    ctx.lineWidth = 1.0;
+    ctx.stroke();
   } else {
-    // ── SIDE-BY-SIDE FOOTER (For standard concise CTAs like "Apply Now", "Register Today") ──
-    const ctaH = isLandscape ? 48 : 58;
-    const barY = footerTop + (isLandscape ? 42 : 52);
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, footerTop, width, actualFooterH);
+    ctx.beginPath();
+    ctx.moveTo(0, footerTop);
+    ctx.lineTo(width, footerTop);
+    ctx.strokeStyle = 'rgba(0, 128, 128, 0.14)';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+  }
+  ctx.restore();
 
-    // Measure Contact Info Capsule first
-    let contactFs = isLandscape ? 15 : 18;
-    ctx.font = `700 ${contactFs}px "Plus Jakarta Sans", sans-serif`;
-    let contactTextW = ctx.measureText(contactText).width;
-    let contactW = contactTextW + 68;
-
-    // Allocate CTA button width with collision protection
-    const maxBtnW = availW - contactW - 24;
-
-    let btnFs = isLandscape ? 16 : 21;
-    ctx.font = `900 ${btnFs}px "Outfit", sans-serif`;
-    let btnTextW = ctx.measureText(btnText).width;
-    let calcBtnW = btnTextW + 72;
-
-    // Scale down if needed so button never exceeds allocated boundary
-    while (calcBtnW > maxBtnW && btnFs > 12) {
-      btnFs -= 1;
-      ctx.font = `900 ${btnFs}px "Outfit", sans-serif`;
-      btnTextW = ctx.measureText(btnText).width;
-      calcBtnW = btnTextW + 64;
-    }
-
-    const btnW = Math.max(isLandscape ? 180 : 210, Math.min(calcBtnW, maxBtnW));
+  // 3. CTA Button Pill (Left-aligned, rendered when non-empty)
+  if (btnText) {
+    ctx.font = `800 ${isLandscape ? 13 : 15}px "Outfit", sans-serif`;
+    const btnMetrics = ctx.measureText(btnText);
+    const btnH = isLandscape ? 40 : 48;
+    const btnW = Math.min(width * 0.52, btnMetrics.width + (isLandscape ? 38 : 48));
+    const btnY = footerTop + (actualFooterH - btnH) / 2;
     const btnX = padX;
 
-    // 1. CTA Button in Infinitetech Teal Gradient on White Footer
-    const ctaGrad = ctx.createLinearGradient(btnX, barY, btnX + btnW, barY + ctaH);
-    ctaGrad.addColorStop(0, TEAL_PRIMARY);
-    ctaGrad.addColorStop(1, TEAL_LIGHT);
-
-    drawRoundRect(ctx, btnX, barY, btnW, ctaH, ctaH / 2);
-    ctx.fillStyle = ctaGrad;
-    ctx.shadowColor = 'rgba(0, 128, 128, 0.35)';
-    ctx.shadowBlur = 14;
-    ctx.shadowOffsetY = 4;
+    drawRoundRect(ctx, btnX, btnY, btnW, btnH, btnH / 2);
+    ctx.fillStyle = accentColor;
     ctx.fill();
-    ctx.shadowBlur = 0;
 
-    ctx.font = `900 ${btnFs}px "Outfit", sans-serif`;
     ctx.fillStyle = '#FFFFFF';
-    ctx.textAlign = 'left';
+    ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(btnText, btnX + 24, barY + ctaH / 2);
-    drawCtaArrowBadge(ctx, btnX + btnW - 24, barY + ctaH / 2, 14, 'rgba(255,255,255,0.30)', '#FFFFFF');
+    ctx.fillText(btnText, btnX + btnW / 2, btnY + btnH / 2);
+  }
 
-    // 2. Contact Capsule on Right (on white background)
-    const contactX = width - padX - contactW;
-    drawRoundRect(ctx, contactX, barY, contactW, ctaH, ctaH / 2);
-    ctx.fillStyle = TEAL_BG_TINT; // soft light teal tint on white
-    ctx.fill();
-    ctx.strokeStyle = TEAL_BORDER;
-    ctx.lineWidth = 1.4;
-    ctx.stroke();
-
-    drawGlobeIcon(ctx, contactX + 22, barY + (ctaH - 20) / 2, 20, TEAL_PRIMARY);
-
-    ctx.font = `700 ${contactFs}px "Plus Jakarta Sans", sans-serif`;
-    ctx.fillStyle = TEXT_DARK;
-    ctx.textAlign = 'left';
+  // 4. Company Website (Right-aligned with globe icon, rendered only when supplied)
+  if (rawWebsite) {
+    const webX = width - padX;
+    const webY = footerTop + actualFooterH / 2;
+    ctx.font = `700 ${isLandscape ? 13 : 15}px "Plus Jakarta Sans", sans-serif`;
+    ctx.fillStyle = hasBg ? '#E2E8F0' : TEXT_DARK;
+    ctx.textAlign = 'right';
     ctx.textBaseline = 'middle';
-    ctx.fillText(contactText, contactX + 50, barY + ctaH / 2);
+    ctx.fillText(rawWebsite, webX, webY);
+
+    const webW = ctx.measureText(rawWebsite).width;
+    drawGlobeIcon(ctx, webX - webW - 16, webY, isLandscape ? 13 : 15, hasBg ? '#2DD4BF' : TEAL_PRIMARY);
   }
 
   ctx.restore();
+  return { footerTop, footerY: footerTop };
 }
 
-/**
- * 4. Master Poster Headline (Massive, Bold, Colorful, Dramatic)
- * Supports brush script kicker ("We are", "Special") + massive 2-tone main title (70px - 100px)
- */
 export function drawPosterHeadline(ctx, {
   scriptAccent = '',
   kicker = '',
@@ -1037,7 +678,8 @@ export function drawDiagonalHeroRibbon(ctx, width, height, post, accentColor = T
  * 7. Specification Row (Icon Circle + Label + Bold Value + Divider)
  * Used in AppX, Codexaon, Skillmount, Devhive
  */
-export function drawSpecificationRow(ctx, x, y, w, h = 64, iconType = 'briefcase', label = 'Experience:', value = '3 - 5 Years') {
+export function drawSpecificationRow(ctx, x, y, w, h = 64, iconType = 'briefcase', label = 'Experience:', value = '') {
+  if (!value || !String(value).trim()) return false;
   ctx.save();
 
   // Solid circular icon container
@@ -1137,7 +779,9 @@ export function drawFloatingGlossyBadge(ctx, cx, cy, size = 72, iconText = '</>'
 /**
  * 9. Tech Stack Pills Floating Bar (seen in hiring 2.jpg)
  */
-export function drawTechStackPillsRow(ctx, x, y, w, h = 60, items = ['React', 'Node.js', 'SQL', 'APIs']) {
+export function drawTechStackPillsRow(ctx, x, y, w, h = 60, items = []) {
+  const valid = (Array.isArray(items) ? items : []).map(i => String(i || '').trim()).filter(Boolean).slice(0, 4);
+  if (valid.length === 0) return false;
   ctx.save();
   const hasBg = Boolean(ctx.__hasBackgroundImage);
 
@@ -1156,7 +800,6 @@ export function drawTechStackPillsRow(ctx, x, y, w, h = 60, items = ['React', 'N
   ctx.stroke();
 
   // Items separated by thin dividers
-  const valid = items.slice(0, 4);
   const itemW = w / valid.length;
 
   valid.forEach((item, idx) => {
@@ -1191,34 +834,68 @@ export function drawTechStackPillsRow(ctx, x, y, w, h = 60, items = ['React', 'N
 /**
  * Feature Pills Row (e.g. [✓ Turn visitors into leads] [✓ Better UX & clear messaging] [✓ Strategic CTAs])
  */
+/**
+ * Truncate text with ellipsis if it exceeds max width
+ */
+export function truncateToWidth(ctx, text, maxW) {
+  if (!text) return '';
+  const str = String(text).trim();
+  if (ctx.measureText(str).width <= maxW) return str;
+  let low = 0;
+  let high = str.length;
+  while (low < high) {
+    const mid = (low + high + 1) >> 1;
+    const sub = str.slice(0, mid) + '...';
+    if (ctx.measureText(sub).width <= maxW) {
+      low = mid;
+    } else {
+      high = mid - 1;
+    }
+  }
+  return str.slice(0, low) + '...';
+}
+
 export function drawFeaturePillsRow(ctx, x, y, pills = [], maxW = 1080) {
   ctx.save();
   const hasBg = Boolean(ctx.__hasBackgroundImage);
-  const valid = pills.slice(0, 3);
+  const valid = (Array.isArray(pills) ? pills : []).slice(0, 4);
   if (valid.length === 0) {
     ctx.restore();
     return y;
   }
 
-  const pillH = 46;
+  const pillH = 44;
   let curX = x;
+  let curY = y;
 
   valid.forEach((p) => {
-    const clean = String(p).replace(/^[✓•\-\*]\s*/, '').trim();
-    ctx.font = '700 18px "Plus Jakarta Sans", sans-serif';
+    const rawLabel = (typeof p === 'object' && p !== null) ? (p.title || p.name || '') : String(p || '');
+    let clean = rawLabel.replace(/^[✓•\-\*]\s*/, '').trim();
+    if (!clean) return;
+
+    // Truncate overly verbose labels so they fit nicely
+    if (clean.length > 52) {
+      clean = clean.slice(0, 49) + '...';
+    }
+
+    ctx.font = '700 17px "Plus Jakarta Sans", sans-serif';
     const textW = ctx.measureText(clean).width;
-    const pillW = textW + 68;
+    const pillW = Math.min(maxW, textW + 64);
 
-    if (curX + pillW > x + maxW) return;
+    // If pill overflows current line, wrap to next line!
+    if (curX + pillW > x + maxW && curX > x) {
+      curX = x;
+      curY += pillH + 10;
+    }
 
-    drawRoundRect(ctx, curX, y, pillW, pillH, pillH / 2);
-    ctx.fillStyle = hasBg ? 'rgba(0, 128, 128, 0.35)' : TEAL_BG_TINT;
+    drawRoundRect(ctx, curX, curY, pillW, pillH, pillH / 2);
+    ctx.fillStyle = hasBg ? 'rgba(15, 23, 42, 0.75)' : TEAL_BG_TINT;
     ctx.fill();
     ctx.strokeStyle = hasBg ? '#2DD4BF' : TEAL_PRIMARY;
     ctx.lineWidth = 1.4;
     ctx.stroke();
 
-    drawCheckmarkIcon(ctx, curX + 18, y + (pillH - 20) / 2, 20, hasBg ? '#2DD4BF' : TEAL_PRIMARY);
+    drawCheckmarkIcon(ctx, curX + 16, curY + (pillH - 18) / 2, 18, hasBg ? '#2DD4BF' : TEAL_PRIMARY);
 
     ctx.fillStyle = hasBg ? '#FFFFFF' : TEXT_DARK;
     ctx.textAlign = 'left';
@@ -1227,14 +904,14 @@ export function drawFeaturePillsRow(ctx, x, y, pills = [], maxW = 1080) {
       ctx.shadowColor = 'rgba(0, 0, 0, 0.85)';
       ctx.shadowBlur = 6;
     }
-    ctx.fillText(clean, curX + 46, y + pillH / 2);
+    ctx.fillText(clean, curX + 42, curY + pillH / 2);
     ctx.shadowBlur = 0;
 
-    curX += pillW + 16;
+    curX += pillW + 14;
   });
 
   ctx.restore();
-  return y + pillH + 20;
+  return curY + pillH + 20;
 }
 
 /**
@@ -1395,20 +1072,20 @@ export function drawWhiteTealCard({
     drawRoundRect(ctx, x, y, w, h, radius);
 
     if (cardStyle === 'minimal' || cardOpacity <= 0.05) {
-      // 1. Floating Minimal (No dark box! Ultra-sheer ambient shimmer where 100% of the photo glows through)
+      // 1. Floating Glass Backing: dark translucent tint ensures 100% crisp readability across light or dark photos!
       const sheerGrad = ctx.createLinearGradient(x, y, x, y + h);
-      sheerGrad.addColorStop(0, 'rgba(255, 255, 255, 0.08)');
-      sheerGrad.addColorStop(1, 'rgba(255, 255, 255, 0.01)');
+      sheerGrad.addColorStop(0, 'rgba(15, 23, 42, 0.68)');
+      sheerGrad.addColorStop(1, 'rgba(15, 23, 42, 0.82)');
       ctx.fillStyle = sheerGrad;
       ctx.fill();
 
       // Delicate illuminated glass border
       const borderGrad = ctx.createLinearGradient(x, y, x + w, y + h);
-      borderGrad.addColorStop(0, 'rgba(255, 255, 255, 0.50)');
-      borderGrad.addColorStop(0.5, 'rgba(255, 255, 255, 0.15)');
-      borderGrad.addColorStop(1, borderCol || 'rgba(45, 212, 191, 0.35)');
+      borderGrad.addColorStop(0, 'rgba(45, 212, 191, 0.70)');
+      borderGrad.addColorStop(0.5, 'rgba(255, 255, 255, 0.25)');
+      borderGrad.addColorStop(1, 'rgba(45, 212, 191, 0.50)');
       ctx.strokeStyle = borderGrad;
-      ctx.lineWidth = 1.2;
+      ctx.lineWidth = 1.4;
       ctx.stroke();
 
       ctx.restore();
@@ -1674,21 +1351,35 @@ export function drawSpeedometerGauge(ctx, cx, cy, radius = 100, percent = 94, la
  */
 export function drawAudioSoundwave(ctx, x, y, w, h, barCount = 18, color = TEAL_PRIMARY) {
   ctx.save();
+  // Safe argument guard if caller passed color as 6th arg
+  if (typeof barCount === 'string') {
+    color = barCount;
+    barCount = 18;
+  }
+  barCount = Number.isFinite(barCount) ? Math.max(6, Math.round(barCount)) : 18;
+
+  // Support center-anchored coordinates if caller passed cx/cy
+  const startX = (x > w && w > 0) ? (x - w / 2) : x;
+  const startY = (y > h && h > 0) ? (y - h / 2) : y;
+
   const barW = Math.max(3, Math.floor(w / (barCount * 1.6)));
   const gap = Math.floor((w - (barCount * barW)) / (barCount - 1));
-  const heights = [0.3, 0.6, 0.9, 0.45, 0.75, 1.0, 0.55, 0.85, 0.4, 0.7, 0.95, 0.5, 0.8, 0.6, 0.35, 0.9, 0.65, 0.4];
+  const heights = [0.35, 0.65, 0.95, 0.45, 0.8, 1.0, 0.6, 0.85, 0.4, 0.75, 0.9, 0.5, 0.8, 0.65, 0.4, 0.9, 0.7, 0.45];
 
   for (let i = 0; i < barCount; i++) {
-    const bh = Math.max(6, Math.round(h * (heights[i % heights.length] || 0.5)));
-    const bx = x + (i * (barW + gap));
-    const by = y + (h - bh) / 2;
+    const bh = Math.max(8, Math.round(h * (heights[i % heights.length] || 0.5)));
+    const bx = startX + (i * (barW + gap));
+    const by = startY + (h - bh) / 2;
 
     drawRoundRect(ctx, bx, by, barW, bh, barW / 2);
     const bgGrad = ctx.createLinearGradient(bx, by, bx, by + bh);
-    bgGrad.addColorStop(0, TEAL_LIGHT);
-    bgGrad.addColorStop(1, TEAL_PRIMARY);
+    bgGrad.addColorStop(0, '#5EEAD4');
+    bgGrad.addColorStop(1, color || TEAL_PRIMARY);
     ctx.fillStyle = bgGrad;
+    ctx.shadowColor = 'rgba(45, 212, 191, 0.50)';
+    ctx.shadowBlur = 6;
     ctx.fill();
+    ctx.shadowBlur = 0;
   }
   ctx.restore();
 }

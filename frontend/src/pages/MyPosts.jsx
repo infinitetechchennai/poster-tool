@@ -1,3 +1,4 @@
+import { backendApi } from '../services/backendApi';
 import React, { useState, useEffect } from 'react';
 import {
   BookmarkCheck,
@@ -25,20 +26,51 @@ export default function MyPosts({
   const [searchQuery, setSearchQuery] = useState('');
   const [previewModalPost, setPreviewModalPost] = useState(null);
 
-  const loadPosts = () => {
+  const loadPosts = async () => {
     const list = storageService.getSavedPosts();
     setPosts(list);
+
+    // Fetch posters persisted in PostgreSQL database
+    try {
+      const dbRes = await backendApi.getSavedPostersFromDb();
+      if (dbRes && dbRes.posters && dbRes.posters.length > 0) {
+        setPosts(prev => {
+          const existingIds = new Set(prev.map(p => p.id || p.poster_id));
+          const dbItems = dbRes.posters
+            .filter(dp => !existingIds.has(dp.poster_id))
+            .map(dp => ({
+              id: dp.poster_id,
+              headline: dp.title || dp.header,
+              topic: dp.title,
+              description: dp.description,
+              dataUrl: dp.output_path || dp.image_url,
+              styleId: dp.template_id,
+              formatId: dp.aspect_ratio,
+              savedAt: dp.rendered_at,
+              source: 'PostgreSQL Database'
+            }));
+          return [...dbItems, ...prev];
+        });
+      }
+    } catch (err) {
+      console.warn('Could not sync with PostgreSQL:', err);
+    }
   };
 
   useEffect(() => {
     loadPosts();
   }, [refreshTrigger]);
 
-  const handleDelete = (id) => {
-    if (window.confirm('Delete this saved post from your local library?')) {
+  const handleDelete = async (id) => {
+    if (window.confirm('Delete this saved post?')) {
       storageService.deletePost(id);
+      try {
+        await backendApi.deletePosterFromDb(id);
+      } catch (e) {
+        // local-only delete fallback
+      }
       loadPosts();
-      onShowToast?.({ type: 'info', message: 'Post removed from your library' });
+      onShowToast?.({ type: 'info', message: 'Post removed from library & database' });
     }
   };
 

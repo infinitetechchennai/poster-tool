@@ -41,6 +41,9 @@ import {
 import { getTopicRelatedImage, drawCoverImage } from '../utils/topicImages';
 import { TEMPLATE_DEFAULT_CONTENT } from '../utils/templateDefaultContent';
 import { renderUnifiedPoster } from './unifiedPosterRenderer';
+import { renderServicesPoster1080, resolveServiceIllustrationUrl } from './renderers/servicesFixedRenderer';
+import { renderSignatureMarketingPoster1080, resolveSignaturePhotoUrl } from './renderers/signatureMarketingRenderer';
+import { renderHiringMasterPoster1080 } from './renderers/hiringMasterRenderer';
 
 // In-memory cache for loaded logo images
 const imageCache = new Map();
@@ -1538,8 +1541,9 @@ export function renderMasterclassPoster({
 
   // 4.3 Call to Action (CTA) Pill Button: strictly user's post.cta
   const ctaBtnH = isLandscape ? 38 : 50;
-  let rawCta = (post.cta || 'Learn More').replace(/[>→\->]+$/, '').trim();
-  const ctaLabel = rawCta || 'Learn More';
+  const fallbackCta = post?.category === 'product' ? 'Explore Product' : 'Get Started';
+  let rawCta = (post?.cta && !/^(learn more|click here|read more|see more|more info)$/i.test(String(post.cta).trim()) ? post.cta : fallbackCta).replace(/[>→\->]+$/, '').trim();
+  const ctaLabel = rawCta || fallbackCta;
 
   ctx.save();
   ctx.font = `800 ${isLandscape ? 13 : 17}px "Plus Jakarta Sans", sans-serif`;
@@ -1644,7 +1648,7 @@ export async function renderPostToCanvas({
   post,
   brand,
   styleId = 'corporate',
-  formatId = 'linkedin-square',
+  formatId = 'linkedin-portrait',
   colorPaletteId = 'brand',
   bgPattern = null,
   iconType = 'auto',
@@ -1661,9 +1665,9 @@ export async function renderPostToCanvas({
     }
   }
 
-  const dim = IMAGE_DIMENSIONS[formatId] || IMAGE_DIMENSIONS['linkedin-square'];
-  const width = dim.width;
-  const height = dim.height;
+  // Phase 6.1: Strictly locked to Instagram Square 1080 × 1080 px
+  const width = 1080;
+  const height = 1080;
 
   // Set real canvas pixel dimensions
   canvas.width = width * highResScale;
@@ -1674,58 +1678,65 @@ export async function renderPostToCanvas({
     ctx.scale(highResScale, highResScale);
   }
 
-  // Resolve style and palette
-  let resolvedStyleId = styleId;
-  if (!resolvedStyleId) {
-    if (post?.category === 'hiring') resolvedStyleId = 'hiring-01';
-    else if (post?.category === 'product') resolvedStyleId = 'product-01';
-    else if (post?.category === 'festival') resolvedStyleId = 'festival-01';
-    else resolvedStyleId = 'common-01';
-  } else if (post?.category === 'hiring' && !resolvedStyleId.startsWith('hiring-') && !resolvedStyleId.startsWith('tpl-hiring')) {
-    resolvedStyleId = 'hiring-01';
-  } else if (post?.category === 'product' && !resolvedStyleId.startsWith('product-') && !resolvedStyleId.startsWith('tpl-product')) {
-    resolvedStyleId = 'product-01';
-  } else if (post?.category === 'festival' && !resolvedStyleId.startsWith('festival-')) {
-    resolvedStyleId = 'festival-01';
-  }
-
-  const style = DESIGN_STYLES.find(s => s.id === resolvedStyleId) || DESIGN_STYLES[0];
-  const activePalette = COLOR_PALETTES.find(p => p.id === colorPaletteId);
-
-  const isHiring = style.id?.startsWith('hiring-');
-  const isHiringWhite = isHiring && style.id.includes('white');
-  const isHiringTeal = isHiring && style.id.includes('teal');
-
-  let accentColor = style.accentColor;
-  let secondaryAccent = style.secondaryAccent;
-  let ctaBg = style.ctaBg;
-  let ctaText = style.ctaText;
-
-  if (isHiring) {
-    // Preserve strict hiring palette (#008080 and #FFFFFF / #0F172A)
-    accentColor = style.accentColor;
-    secondaryAccent = style.secondaryAccent;
-    ctaBg = style.ctaBg;
-    ctaText = style.ctaText;
-  } else if (colorPaletteId === 'brand' && brand?.primaryColor) {
-    accentColor = brand.primaryColor;
-    secondaryAccent = brand.secondaryColor || brand.primaryColor;
-    ctaBg = brand.primaryColor;
-    ctaText = '#FFFFFF';
-  } else if (activePalette && !activePalette.isBrand && activePalette.primary) {
-    accentColor = activePalette.primary;
-    secondaryAccent = activePalette.secondary || activePalette.primary;
-    ctaBg = activePalette.primary;
-    ctaText = '#FFFFFF';
-  }
-
-  // Preload logo image (defaults to /logo.png)
+  // Preload logo image strictly from Brand Settings (if explicitly cleared to '', render no logo)
   let logoImg = null;
-  const rawLogoUrl = brand?.logoUrl || '/logo.png';
+  const rawLogoUrl = (brand && 'logoUrl' in brand) ? (brand.logoUrl || '') : '/logo.png';
   const logoUrlToLoad = rawLogoUrl === '/logo.png' ? '/logo.png?v=3' : rawLogoUrl;
   if (logoUrlToLoad) {
     logoImg = await loadImage(logoUrlToLoad);
   }
+
+  // Phase 8: Dedicated Hiring & Jobs Master Template (1080 × 1080 px)
+  if (styleId === 'hiring-master-1080') {
+    const photoUrl = resolveSignaturePhotoUrl(post, post?.role || post?.topic || post?.headline);
+    let photoImg = null;
+    if (photoUrl) {
+      photoImg = await loadImage(photoUrl);
+    }
+    return renderHiringMasterPoster1080({
+      ctx,
+      width: 1080,
+      height: 1080,
+      post,
+      brand,
+      logoImg,
+      photoImg
+    });
+  }
+
+  // Phase 7: Support both verified Services master templates
+  if (styleId === 'signature-orange-1080') {
+    const photoUrl = resolveSignaturePhotoUrl(post, post?.topic || post?.headline);
+    let photoImg = null;
+    if (photoUrl) {
+      photoImg = await loadImage(photoUrl);
+    }
+    return renderSignatureMarketingPoster1080({
+      ctx,
+      width: 1080,
+      height: 1080,
+      post,
+      brand,
+      logoImg,
+      photoImg
+    });
+  }
+
+  // Default: Services — Fixed Master (Instagram Square 1080 × 1080 px)
+  const illustUrl = resolveServiceIllustrationUrl(post, post?.topic || post?.headline);
+  let illustImg = null;
+  if (illustUrl) {
+    illustImg = await loadImage(illustUrl);
+  }
+  return renderServicesPoster1080({
+    ctx,
+    width: 1080,
+    height: 1080,
+    post,
+    brand,
+    logoImg,
+    illustImg
+  });
 
   // Resolve and preload related image for the right side (AI generated image or curated visual)
   let topicImageMeta = getTopicRelatedImage(
@@ -1824,6 +1835,28 @@ export async function renderPostToCanvas({
       style.id.startsWith('common-')
     )
   );
+
+  // Master Fixed-Layout Services Poster (1080 × 1080 px)
+  if (
+    style.id === 'services-fixed-1080' ||
+    style.layout === 'services-fixed-1080' ||
+    (post?.category === 'services' && (!style.id || style.id.startsWith('service') || style.id === 'services-fixed-1080' || style.id === 'common-01'))
+  ) {
+    const illustUrl = resolveServiceIllustrationUrl(post, post?.topic || post?.headline);
+    let illustImg = null;
+    if (illustUrl) {
+      illustImg = await loadImage(illustUrl);
+    }
+    return renderServicesPoster1080({
+      ctx,
+      width,
+      height,
+      post,
+      brand,
+      logoImg,
+      illustImg
+    });
+  }
 
   if (isUnified50) {
     return renderUnifiedPoster({

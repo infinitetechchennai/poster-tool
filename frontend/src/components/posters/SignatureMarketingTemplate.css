@@ -1,0 +1,332 @@
+/* ==========================================================================
+   SignatureMarketingTemplate.css — Exact Reference Marketing Poster (1080 × 1080 px)
+   Instagram Square Format (Phase 7 Master Deliverable)
+   ========================================================================== */
+
+.signature-poster-1080 {
+  width: 1080px;
+  height: 1080px;
+  min-width: 1080px;
+  min-height: 1080px;
+  max-width: 1080px;
+  max-height: 1080px;
+  position: relative;
+  background-color: #FFFFFF;
+  overflow: hidden;
+  box-sizing: border-box;
+  font-family: 'Plus Jakarta Sans', Inter, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  color: #2D2A27;
+  user-select: none;
+}
+
+/* Background SVG with diagonal orange geometry */
+.signature-bg-svg {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 1080px;
+  height: 1080px;
+  pointer-events: none;
+  z-index: 1;
+}
+
+/* Brand Logo (Upper Left) */
+.signature-poster-logo {
+  position: absolute;
+  top: 60px;
+  left: 65px;
+  max-width: 260px;
+  height: 70px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  z-index: 5;
+}
+
+.signature-poster-logo-img {
+  max-width: 250px;
+  max-height: 68px;
+  object-fit: contain;
+}
+
+/* Left Column Content Container */
+.signature-left-column {
+  position: absolute;
+  top: 248px;
+  left: 65px;
+  width: 430px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  z-index: 5;
+}
+
+/* 3-Tier Headline Hierarchy */
+.signature-headline-block {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+}
+
+.signature-headline-line1 {
+  font-size: calc(56px * var(--headline-scale, 1));
+  font-weight: 300;
+  color: #2D2A27;
+  line-height: 1.15;
+  letter-spacing: -0.01em;
+  word-break: break-word;
+}
+
+.signature-headline-line2 {
+  font-size: calc(68px * var(--headline-scale, 1));
+  font-weight: 900;
+  color: #2D2A27;
+  line-height: 1.12;
+  letter-spacing: -0.02em;
+  word-break: break-word;
+}
+
+.signature-headline-line3 {
+  font-size: calc(68px * var(--headline-scale, 1));
+  font-weight: 900;
+  color: #E87A2C;
+  line-height: 1.12;
+  letter-spacing: -0.02em;
+  word-break: break-word;
+}
+
+/* Short Horizontal Orange Divider */
+.signature-divider {
+  width: 130px;
+  height: 5px;
+  background-color: #EC802E;
+  border-radius: 2.5px;
+  margin-top: 22px;
+  margin-bottom: 22px;
+}
+
+/* Description Text */
+.signature-description {
+  max-width: 390px;
+}
+
+.signature-description p {
+  margin: 0;
+  padding: 0;
+  font-size: 21px;
+  line-height: 1.45;
+  color: #555555;
+  font-weight: 400;
+  word-break: break-word;
+}
+
+/* Phase 8.3 Dynamic Key Services Bullet Section */
+.signature-has-bullets .signature-left-column {
+  top: 158px;
+}
+
+.signature-has-bullets .signature-divider {
+  margin-top: 14px;
+  margin-bottom: 14px;
+}
+
+.signature-has-bullets .signature-description p {
+  font-size: 17px;
+  line-height: 1.4;
+}
+
+.signature-bullets-section {
+  margin-top: 18px;
+  max-width: 395px;
+  width: 100%;
+}
+
+.signature-bullets-heading {
+  font-size: 15px;
+  font-weight: 800;
+  color: #E86A17;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  margin-bottom: 10px;
+}
+
+.signature-bullets-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.signature-bullet-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.signature-bullet-check {
+  width: 18px;
+  height: 18px;
+  min-width: 18px;
+  border-radius: 50%;
+  background-color: #EC7026;
+  color: #FFFFFF;
+  font-size: 11px;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-top: 2px;
+}
+
+.signature-bullet-text {
+  font-size: 17px;
+  line-height: 1.32;
+  color: #2D2A27;
+  font-weight: 600;
+}
+
+.signature-has-bullets .signature-cta-wrapper {
+  margin-top: 22px;
+}
+
+.signature-has-bullets .signature-website {
+  margin-top: 18px;
+}
+
+/* Orange Rounded CTA Button */
+.signature-cta-wrapper {
+  margin-top: 36px;
+}
+
+.signature-cta-btn {
+  height: 58px;
+  padding: 0 28px;
+  border-radius: 29px;
+  background: linear-gradient(90deg, #F38426 0%, #F69D2C 100%);
+  color: #FFFFFF;
+  border: none;
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  display: inline-flex;
+  align-items: center;
+  gap: 14px;
+  box-shadow: 0 4px 14px rgba(243, 132, 38, 0.35);
+  cursor: pointer;
+  outline: none;
+}
+
+.signature-cta-arrow {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.25);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* Website below CTA */
+.signature-website {
+  margin-top: 26px;
+}
+
+.signature-website span {
+  font-size: 21px;
+  font-weight: 600;
+  color: #2D2A27;
+  letter-spacing: 0.01em;
+}
+
+/* Contact Info (Bottom Left) */
+.signature-contact-block {
+  position: absolute;
+  bottom: 65px;
+  left: 65px;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.signature-contact-icon {
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  background-color: #FFF3EB;
+  border: 2px solid #EC802E;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #EC802E;
+  box-sizing: border-box;
+}
+
+.signature-contact-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.signature-contact-label {
+  font-size: 13px;
+  font-weight: 700;
+  color: #666666;
+  letter-spacing: 1.5px;
+  text-transform: uppercase;
+}
+
+.signature-contact-number {
+  font-size: 26px;
+  font-weight: 800;
+  color: #2D2A27;
+  letter-spacing: 0.01em;
+  line-height: 1.1;
+}
+
+/* Right-Side Circular Photo and Concentric Rings */
+/* Center = (948px, 579px) */
+/* Outer frame radius = 460px -> width/height = 920px, left = 488px, top = 119px */
+.signature-circle-outer-frame {
+  position: absolute;
+  left: 488px;
+  top: 119px;
+  width: 920px;
+  height: 920px;
+  border-radius: 50%;
+  background-color: #EC7026;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 3;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.08);
+}
+
+/* White inner border ring: radius = 407px -> width/height = 814px (thickness = 13px) */
+.signature-circle-white-ring {
+  width: 814px;
+  height: 814px;
+  border-radius: 50%;
+  background-color: #FFFFFF;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* Photo Mask: radius = 394px -> width/height = 788px */
+.signature-circle-photo-mask {
+  width: 788px;
+  height: 788px;
+  border-radius: 50%;
+  overflow: hidden;
+  position: relative;
+}
+
+.signature-circle-photo-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}

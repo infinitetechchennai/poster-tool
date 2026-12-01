@@ -2,7 +2,7 @@ import os
 import uuid
 import psycopg2
 from typing import List, Optional, Dict, Any
-from fastapi import FastAPI, HTTPException, Query, Body, UploadFile, File
+from fastapi import FastAPI, HTTPException, Query, Body, UploadFile, File, Form
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import HTMLResponse, FileResponse, JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
@@ -13,6 +13,8 @@ from shared.template_specs import TEMPLATE_SPECS, get_template_spec
 from backend.app.schemas.posters import PosterContentContract, PosterRenderRequest
 from backend.app.schemas.pollinations import PollinationsGenerateRequest, PollinationsResponse
 from backend.app.services.pollinations.pollinations_service import pollinations_service
+from backend.app.schemas.groq import GroqGenerateRequest, GroqGenerateResponse
+from backend.app.services.groq.groq_service import backend_groq_service
 from engine.intent_service import IntentExpansionService
 from engine.renderer import PosterRenderer
 
@@ -171,6 +173,134 @@ def generate_ai_image(req: PollinationsGenerateRequest):
     )
     return res.dict()
 
+# -------------------------------------------------------------------------
+# Groq AI B2B Content Generation Endpoints (Server-Side Secure)
+# -------------------------------------------------------------------------
+@app.post("/api/content/generate-groq", response_model=GroqGenerateResponse)
+def generate_content_with_groq(req: GroqGenerateRequest):
+    """
+    Secure server-side Groq AI content generation for B2B LinkedIn.
+    Protects API keys from client exposure.
+    Produces structured Dual-Output (poster_content + linkedin_caption)
+    and backward-compatible legacy fields.
+    """
+    input_topic = (req.topic or req.prompt or "").strip()
+    res = backend_groq_service.generate(
+        topic=input_topic,
+        category=req.category,
+        brand=req.brand,
+        is_headline=req.is_headline,
+        user_constraints=req.user_constraints,
+        selection_mode=req.selection_mode,
+        manual_template_id=req.manual_template_id
+    )
+    kw_ctx = (req.user_constraints or {}).get("keyword_context")
+    if isinstance(kw_ctx, dict) and isinstance(res, dict) and isinstance(res.get("data"), dict):
+        d = res["data"]
+        d["keyword_id"] = kw_ctx.get("keyword_id", "")
+        d["original_keyword"] = kw_ctx.get("original_keyword") or d.get("original_keyword", "")
+        d["keyword_cluster"] = kw_ctx.get("keyword_cluster", "")
+        d["search_intent"] = d.get("topic_intent", "")
+        d["marketing_objective"] = d.get("content_purpose") or d.get("topic_intent", "")
+        d["recommended_template_id"] = d.get("selected_template_id", "")
+    return res
+
+
+@app.post("/api/excel/parse-keywords")
+async def parse_excel_keywords(
+    file: UploadFile = File(...),
+    sheet_name: Optional[str] = Form(None)
+):
+    """
+    Parses an uploaded Excel workbook (.xlsx) in memory without modifying the source file.
+    Extracts Keyword ID (A), Original Keyword (B), Normalized Keyword (C), Keyword Cluster (D),
+    plus Primary Intent (E) and Secondary Intent (F) for row filtering.
+    """
+    import io
+    import openpyxl
+
+    filename = (file.filename or "").lower()
+    if not filename.endswith((".xlsx", ".xlsm")):
+        raise HTTPException(status_code=400, detail="Please upload a valid .xlsx Excel workbook.")
+
+    content = await file.read()
+    try:
+        wb = openpyxl.load_workbook(io.BytesIO(content), read_only=False, data_only=True)
+    except Exception as ex:
+        raise HTTPException(status_code=400, detail=f"Failed to read Excel workbook: {ex}")
+
+    sheets = wb.sheetnames
+    if not sheets:
+        raise HTTPException(status_code=400, detail="Workbook contains no worksheets.")
+
+    active_sheet = sheet_name if (sheet_name and sheet_name in sheets) else ("Master Intent" if "Master Intent" in sheets else sheets[0])
+    ws = wb[active_sheet]
+
+    # Map header columns (row 1) case-insensitively with A-F positional fallbacks
+    header_row = [str(c.value or "").strip() for c in ws[1]]
+    def find_col(patterns, default_idx):
+        for idx, h in enumerate(header_row):
+            low = h.lower()
+            if any(p in low for p in patterns):
+                return idx
+        return default_idx
+
+    idx_id = find_col(["keyword id"], 0)
+    idx_orig = find_col(["original keyword"], 1)
+    idx_norm = find_col(["normalized keyword"], 2)
+    idx_clus = find_col(["keyword cluster", "cluster"], 3)
+    idx_p_int = find_col(["primary intent"], 4)
+    idx_s_int = find_col(["secondary intent"], 5)
+
+    rows = []
+    hidden_count = 0
+    for r_num in range(2, ws.max_row + 1):
+        vals = [ws.cell(row=r_num, column=c).value for c in range(1, max(6, len(header_row)) + 1)]
+        def cell_str(i):
+            v = vals[i] if i < len(vals) else None
+            return str(v).strip() if v is not None else ""
+
+        orig_kw = cell_str(idx_orig)
+        norm_kw = cell_str(idx_norm)
+        clus_kw = cell_str(idx_clus)
+        # Skip rows where all three essential keyword fields are empty
+        if not orig_kw and not norm_kw and not clus_kw:
+            continue
+
+        kw_id = cell_str(idx_id) or f"ROW{r_num}"
+        p_int = cell_str(idx_p_int)
+        s_int = cell_str(idx_s_int)
+        is_hidden = bool(ws.row_dimensions[r_num].hidden)
+        if is_hidden:
+            hidden_count += 1
+
+        is_commercial = any(t in p_int.lower() for t in ("transactional", "commercial investigation"))
+        rows.append({
+            "row_number": r_num,
+            "keyword_id": kw_id,
+            "original_keyword": orig_kw,
+            "normalized_keyword": norm_kw,
+            "keyword_cluster": clus_kw,
+            "primary_intent": p_int,
+            "secondary_intent": s_int,
+            "excel_visible": not is_hidden,
+            "is_commercial_filtered": is_commercial,
+        })
+
+    visible_count = sum(1 for r in rows if r["excel_visible"])
+    commercial_count = sum(1 for r in rows if r["is_commercial_filtered"])
+    return {
+        "success": True,
+        "filename": file.filename,
+        "sheets": sheets,
+        "active_sheet": active_sheet,
+        "total_rows": len(rows),
+        "visible_rows": visible_count,
+        "hidden_rows": hidden_count,
+        "commercial_filtered_count": commercial_count,
+        "rows": rows,
+    }
+
 @app.post("/api/upload-image")
 async def upload_custom_image(file: UploadFile = File(...)):
     """Allows uploading a custom image asset."""
@@ -291,6 +421,163 @@ def render_poster_png(req: PosterRenderRequest):
         raise HTTPException(status_code=404, detail=str(e))
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to render poster: {str(e)}")
+
+# -------------------------------------------------------------------------
+# Poster Persistence Endpoints (PostgreSQL)
+# -------------------------------------------------------------------------
+@app.get("/api/posters")
+def get_saved_posters(limit: int = 50):
+    """Retrieve saved poster designs directly from PostgreSQL."""
+    conn = psycopg2.connect(**settings.db_config)
+    cur = conn.cursor()
+    try:
+        cur.execute("""
+            SELECT 
+                p.poster_id, p.rendered_at, p.output_path, p.dimensions_width, p.dimensions_height,
+                pc.title, pc.header, pc.description, pc.template_id, pc.aspect_ratio,
+                pc.call_to_action, pc.keyword_id
+            FROM posters p
+            JOIN poster_content pc ON p.poster_content_id = pc.poster_content_id
+            ORDER BY p.rendered_at DESC
+            LIMIT %s;
+        """, (limit,))
+        rows = cur.fetchall()
+        posters_list = []
+        for r in rows:
+            posters_list.append({
+                "poster_id": str(r[0]),
+                "rendered_at": r[1].isoformat() if r[1] else None,
+                "output_path": r[2],
+                "width": r[3],
+                "height": r[4],
+                "title": r[5],
+                "header": r[6],
+                "description": r[7],
+                "template_id": r[8],
+                "aspect_ratio": r[9],
+                "call_to_action": r[10],
+                "keyword_id": r[11]
+            })
+        return {"total": len(posters_list), "posters": posters_list}
+    finally:
+        cur.close()
+        conn.close()
+
+@app.post("/api/posters/save-canvas")
+def save_canvas_poster(payload: Dict[str, Any] = Body(...)):
+    """Saves a canvas poster design and export PNG directly into PostgreSQL."""
+    import base64
+    from psycopg2.extras import Json
+
+    headline = payload.get("headline") or payload.get("title") or "Enterprise Poster"
+    header = payload.get("header") or payload.get("headlinePrefix") or "INFINITETECH AI"
+    desc = payload.get("description") or payload.get("tagline") or ""
+    bullets = payload.get("keyPoints") or payload.get("requirements") or []
+    cta = payload.get("cta") or "Contact InfiniteTech AI"
+    template_id = payload.get("styleId") or payload.get("template_id") or "hiring-01"
+    aspect_ratio = payload.get("formatId") or payload.get("aspect_ratio") or "1:1"
+    data_url = payload.get("dataUrl") or payload.get("data_url") or ""
+    kw_id = payload.get("keywordId") or payload.get("keyword_id")
+
+    poster_content_id = str(uuid.uuid4())
+    poster_id = str(uuid.uuid4())
+
+    # Save PNG file to output_posters directory if dataUrl provided
+    filename = f"canvas_export_{uuid.uuid4().hex[:10]}.png"
+    file_path = os.path.join(settings.OUTPUT_DIR, filename)
+    web_path = f"/output_posters/{filename}"
+
+    if data_url and "base64," in data_url:
+        try:
+            b64_data = data_url.split("base64,")[1]
+            img_bytes = base64.b64decode(b64_data)
+            with open(file_path, "wb") as f_out:
+                f_out.write(img_bytes)
+        except Exception as img_err:
+            print("Could not save canvas export PNG file:", img_err)
+
+    conn = psycopg2.connect(**settings.db_config)
+    cur = conn.cursor()
+    try:
+        # Resolve a valid intent_id from generated_intents to satisfy foreign key
+        cur.execute("SELECT intent_id FROM generated_intents LIMIT 1;")
+        intent_row = cur.fetchone()
+        intent_id = str(intent_row[0]) if intent_row else str(uuid.uuid4())
+
+        # If keyword_id is provided, verify it exists in keywords table
+        valid_kw = None
+        if kw_id:
+            cur.execute("SELECT keyword_id FROM keywords WHERE keyword_id = %s LIMIT 1;", (kw_id,))
+            if cur.fetchone():
+                valid_kw = kw_id
+
+        # Insert poster_content
+        cur.execute("""
+            INSERT INTO poster_content (
+                poster_content_id, intent_id, keyword_id, header, title, description,
+                bullet_points, call_to_action, template_id, visual_style, aspect_ratio,
+                validation_status, human_approval_status, created_at
+            ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 'canvas_web', %s, 'passed', 'approved', NOW());
+        """, (
+            poster_content_id, intent_id, valid_kw, header, headline, desc,
+            Json(bullets[:5]), cta, template_id, aspect_ratio
+        ))
+
+        # Insert posters
+        cur.execute("""
+            INSERT INTO posters (
+                poster_id, poster_content_id, dimensions_width, dimensions_height,
+                rendered_at, render_engine, output_format, output_path
+            ) VALUES (%s, %s, 1200, 1200, NOW(), 'canvas_web', 'png', %s);
+        """, (poster_id, poster_content_id, web_path))
+
+        conn.commit()
+        return {
+            "status": "success",
+            "poster_id": poster_id,
+            "output_path": web_path,
+            "title": headline
+        }
+    except Exception as db_err:
+        conn.rollback()
+        raise HTTPException(status_code=500, detail=f"Database save error: {str(db_err)}")
+    finally:
+        cur.close()
+        conn.close()
+
+@app.delete("/api/posters/{poster_id}")
+def delete_saved_poster(poster_id: str):
+    """Deletes a saved poster and its content record from PostgreSQL."""
+    conn = psycopg2.connect(**settings.db_config)
+    cur = conn.cursor()
+    try:
+        cur.execute("SELECT poster_content_id, output_path FROM posters WHERE poster_id = %s;", (poster_id,))
+        row = cur.fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Poster not found in database")
+        pc_id, out_path = row[0], row[1]
+
+        # Delete from posters then poster_content
+        cur.execute("DELETE FROM posters WHERE poster_id = %s;", (poster_id,))
+        if pc_id:
+            cur.execute("DELETE FROM poster_content WHERE poster_content_id = %s;", (pc_id,))
+
+        # Try removing local image file if present
+        if out_path:
+            clean_name = os.path.basename(out_path)
+            local_target = os.path.join(settings.OUTPUT_DIR, clean_name)
+            if os.path.exists(local_target):
+                try:
+                    os.remove(local_target)
+                except OSError:
+                    pass
+
+        conn.commit()
+        return {"status": "deleted", "poster_id": poster_id}
+    finally:
+        cur.close()
+        conn.close()
+
 
 # Static Mounts
 app.mount("/assets", StaticFiles(directory=settings.ASSETS_DIR), name="assets")

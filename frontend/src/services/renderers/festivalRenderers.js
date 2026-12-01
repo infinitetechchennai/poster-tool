@@ -79,10 +79,13 @@ function renderFestiveTagline(ctx, tagline, cx, y, maxW, isLandscape, hasBg) {
 }
 
 function renderFestiveCards(ctx, items, subLabel, padX, curY, maxW, hasBg, iconType = 'sparkle', iconColor = GOLD_ACCENT) {
-  const cardW = Math.round((maxW - 24) / 3);
+  const featItems = (Array.isArray(items) && items.length > 0) ? items.slice(0, 4) : [];
+  if (featItems.length === 0) return curY;
+  const count = featItems.length;
+  const cardW = Math.round((maxW - (12 * (count - 1))) / count);
   const cardH = 96;
 
-  items.slice(0, 3).forEach((item, idx) => {
+  featItems.forEach((item, idx) => {
     const cardX = padX + (idx * (cardW + 12));
 
     // 1. Draw modern floating glass card (respects cardOpacity & cardStyle)
@@ -199,9 +202,14 @@ export async function renderFestivalTemplate({
   const padX = Math.round(width * (isLandscape ? 0.05 : 0.055));
   const padY = Math.round(height * (isLandscape ? 0.045 : 0.04));
 
-  const headline = (post?.headline || post?.topic || 'Happy Diwali & Prosperous New Year').trim();
-  const tagline = (post?.tagline || post?.subheadline || post?.description || 'May this festive season bring boundless prosperity, good health, and joyful success.').trim();
-  const items = (post?.keyPoints || post?.deliverables || ['Prosperity & Wealth', 'Health & Happiness', 'Limitless Innovation']).slice(0, 3);
+  const isGroq = post?.source === 'groq';
+  const headline = (post?.headline || post?.topic || (isGroq ? '' : 'Happy Diwali & Prosperous New Year')).trim();
+  const tagline = (post?.tagline || post?.subheadline || post?.description || (isGroq ? '' : 'May this festive season bring boundless prosperity, good health, and joyful success.')).trim();
+  const items = (Array.isArray(post?.keyPoints) && post.keyPoints.length > 0)
+    ? post.keyPoints.slice(0, 4)
+    : (Array.isArray(post?.deliverables) && post.deliverables.length > 0)
+    ? post.deliverables.slice(0, 4)
+    : (isGroq ? [] : ['Prosperity & Wealth', 'Health & Happiness', 'Limitless Innovation', 'Festive Growth & Harmony']);
 
   // 1. Clean White & Soft Light Teal Background (with authentic festive photo atmosphere from images_AI)
   await renderPosterBackground({

@@ -104,11 +104,38 @@ export default function BrandSettingsForm({
             </label>
             <input
               type="text"
-              value={brand.websiteUrl || ''}
+              value={brand.websiteUrl ?? ''}
               onChange={(e) => setBrand(prev => ({ ...prev, websiteUrl: e.target.value }))}
-              placeholder="e.g. www.acmetech.com"
+              placeholder="e.g. www.infinitetechai.com (leave empty to hide)"
               className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-slate-900 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
             />
+          </div>
+
+          <div>
+            <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
+              Contact Phone Number
+            </label>
+            <input
+              type="text"
+              value={brand.phone ?? ''}
+              onChange={(e) => setBrand(prev => ({ ...prev, phone: e.target.value }))}
+              placeholder="e.g. +91-9884777171 (leave empty to hide)"
+              className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-slate-900 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
+              HR / Recruitment Email
+            </label>
+            <input
+              type="email"
+              value={brand.hrEmail ?? 'hr@infinitetechai.com'}
+              onChange={(e) => setBrand(prev => ({ ...prev, hrEmail: e.target.value }))}
+              placeholder="e.g. hr@infinitetechai.com"
+              className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-slate-900 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
+            />
+            <p className="text-[11px] text-slate-500 mt-1">Configured destination email displayed on hiring posters for resume submissions.</p>
           </div>
 
           <div>

@@ -61,6 +61,85 @@ import {
   drawVectorWebDashboard
 } from './sharedRendererUtils.js';
 
+/**
+ * Normalizes insights from keyPoints, deliverables, or items into 4 structured cards
+ * with title, multi-line desc, number badge, and icon.
+ */
+export function normalizeCommonInsights(post, items = []) {
+  const isGroq = post?.source === 'groq';
+  const rawList = (Array.isArray(post?.keyPoints) && post.keyPoints.length > 0)
+    ? post.keyPoints
+    : (Array.isArray(items) && items.length > 0)
+    ? items
+    : (Array.isArray(post?.deliverables) && post.deliverables.length > 0)
+    ? post.deliverables
+    : (isGroq ? [] : [
+        'Invisible Technical Debt: Fragile monolithic dependencies create operational friction and throttle growth.',
+        'Monolithic Scalability Lag: Rigid infrastructure chokes high transaction volume during peak spikes.',
+        'Hidden System Downtime: Lack of automated telemetry conceals critical failures before customers churn.',
+        'Autonomous Modernization: Self-healing distributed microservices guarantee 99.99% uptime and resilience.'
+      ]);
+
+  if (rawList.length === 0) return [];
+
+  const defaultIcons = ['⚠️', '📉', '🔄', '🚀'];
+  const defaultNumbers = ['01', '02', '03', '04'];
+
+  return rawList.slice(0, 4).map((item, idx) => {
+    let title = '';
+    let desc = '';
+    const str = (typeof item === 'object' && item !== null)
+      ? `${item.title || item.name || ''}: ${item.desc || item.description || ''}`
+      : String(item || '').replace(/^[✓•\-\*]\s*/, '').trim();
+
+    if (str.includes(':')) {
+      const parts = str.split(':');
+      title = parts[0].trim();
+      desc = parts.slice(1).join(':').trim();
+    } else {
+      // If user typed a single continuous sentence without colon:
+      // Derive distinct, high-impact titles from sentence content and position,
+      // keeping the entire continuous sentence as the full 2-line description!
+      const lower = str.toLowerCase();
+      if (/self-healing|uptime|resilien|failover/i.test(lower)) {
+        title = 'Self-Healing Resilience';
+      } else if (/agentic|workflow|orchestrat/i.test(lower)) {
+        title = 'Agentic Workflows';
+      } else if (/autonomous|provision/i.test(lower)) {
+        title = 'Autonomous Execution';
+      } else if (/predictive|forecast|proactive/i.test(lower)) {
+        title = 'Predictive Telemetry';
+      } else if (/scale|scaling|monolith|capacity|traffic|spike/i.test(lower)) {
+        title = 'Elastic Scalability';
+      } else if (/cost|overhead|capital|spending|finops|margin/i.test(lower)) {
+        title = 'Resource Optimization';
+      } else if (/deploy|pipeline|ci\/cd|gitops|delivery/i.test(lower)) {
+        title = 'Deployment Velocity';
+      } else if (/security|compliance|zero-trust/i.test(lower)) {
+        title = 'Enterprise Security';
+      } else if (isGroq) {
+        const words = str.split(/\s+/);
+        title = words.slice(0, Math.min(4, words.length)).join(' ');
+      } else {
+        const fallbackTitles = ['Autonomous Agents', 'System Resilience', 'Operational Leverage', 'Predictive Scaling'];
+        title = fallbackTitles[idx % fallbackTitles.length];
+      }
+      desc = str;
+    }
+
+    if (!desc || desc.length < 5) {
+      desc = isGroq ? '' : 'Actionable enterprise capability and architectural resilience factor.';
+    }
+
+    return {
+      num: defaultNumbers[idx % defaultNumbers.length],
+      icon: defaultIcons[idx % defaultIcons.length],
+      title,
+      desc
+    };
+  });
+}
+
 export async function renderCommonTemplate({
   id,
   canvas,
@@ -79,9 +158,14 @@ export async function renderCommonTemplate({
   const padX = Math.round(width * (isLandscape ? 0.05 : 0.055));
   const padY = Math.round(height * (isLandscape ? 0.045 : 0.04));
 
-  const headline = (post?.headline || post?.topic || 'Transforming Business Through Intelligent Design').trim();
-  const tagline = (post?.tagline || post?.subheadline || post?.description || 'Actionable strategies, operational leverage, and measurable ROI for modern leaders.').trim();
-  const items = (post?.keyPoints || post?.deliverables || ['Strategic alignment & clarity', 'Operational velocity at scale', 'Measurable ROI & leverage', 'Enterprise-grade governance']).slice(0, 4);
+  const isGroq = post?.source === 'groq';
+  const headline = (post?.headline || post?.topic || (isGroq ? '' : 'Transforming Business Through Intelligent Design')).trim();
+  const tagline = (post?.tagline || post?.subheadline || post?.description || (isGroq ? '' : 'Actionable strategies, operational leverage, and measurable ROI for modern leaders.')).trim();
+  const items = (Array.isArray(post?.keyPoints) && post.keyPoints.length > 0)
+    ? post.keyPoints.slice(0, 4)
+    : (Array.isArray(post?.deliverables) && post.deliverables.length > 0)
+    ? post.deliverables.slice(0, 4)
+    : (isGroq ? [] : ['Strategic alignment & clarity', 'Operational velocity at scale', 'Measurable ROI & leverage', 'Enterprise-grade governance']);
 
   // Background pattern per template
   const bgPattern = id === 'common-07' || id === 'common-11' ? 'warp-mesh' : 'dots';
@@ -199,7 +283,7 @@ export async function renderCommonTemplate({
 }
 
 /**
- * COMMON-01: Brand Voice Studio
+ * COMMON-01: Brand Voice Studio & Strategic Diagnostic Matrix
  * "YOUR BRAND IS TALKING. IS ANYONE LISTENING?"
  */
 async function renderCommonBrandVoice({
@@ -209,46 +293,219 @@ async function renderCommonBrandVoice({
   let curY = contentTopY;
   const maxW = width - padX * 2;
 
+  // Smart Title-Case Headline if user provided lowercase prompt
+  let displayHeadline = (headline || 'YOUR BRAND IS TALKING. IS ANYONE LISTENING?').trim();
+  if (/^[a-z]/.test(displayHeadline)) {
+    displayHeadline = displayHeadline
+      .split(' ')
+      .map(w => (w.length > 2 && !/^(and|or|the|in|on|at|to|for|of|with|a|an)$/i.test(w)) ? (w.charAt(0).toUpperCase() + w.slice(1)) : w)
+      .join(' ');
+  }
+
   // 1. Massive 2-Tone Headline
   const hlInfo = drawPosterHeadline(ctx, {
-    kicker: 'STRATEGIC BRAND VOICE',
-    headline: headline || 'YOUR BRAND IS TALKING. IS ANYONE LISTENING?',
+    kicker: 'STRATEGIC BRAND INSIGHTS',
+    headline: displayHeadline,
     x: padX,
     y: curY,
     maxW,
-    initialFs: isLandscape ? 58 : 78,
-    minFs: 42,
+    initialFs: isLandscape ? 56 : 74,
+    minFs: 40,
     maxLines: 3,
     isLandscape
   });
-  curY = hlInfo.bottomY + 16;
+  curY = hlInfo.bottomY + 14;
 
-  // 2. Subheadline Tagline
-  curY = drawPosterTagline(ctx, tagline, padX, curY, maxW, 'left', isLandscape ? 18 : 22);
-  curY += 16;
+  // 2. Subheadline / Executive Description Tagline
+  const isGroq01 = post?.source === 'groq';
+  const execDesc = (post?.description || tagline || (isGroq01 ? '' : 'Most business failures stem from invisible technical debt and monolithic lag. Stop guessing. Start engineering high-velocity resilience.')).trim();
+  if (execDesc) {
+    curY = drawPosterTagline(ctx, execDesc, padX, curY, maxW, 'left', isLandscape ? 17 : 21);
+    curY += 16;
+  }
 
-  // 3. 3 Feature Pills Row
-  curY = drawFeaturePillsRow(ctx, padX, curY, items, maxW);
+  // Normalize all insights (zero dropped content, no synthetic Groq fallbacks)
+  const insights = normalizeCommonInsights(post, items);
 
-  // 4. Center Audio Soundwave & Visual Branding Radar Card
-  const cardH = footerY - curY - 24;
-  if (cardH > 140) {
-    drawWhiteTealCard({ ctx, x: padX, y: curY, w: maxW, h: cardH, radius: 18 });
+  // 3. Futuristic Telemetry & Soundwave Bar (only when insights or non-Groq)
+  if (!isGroq01 || insights.length > 0) {
+    const telemH = 52;
+    drawRoundRect(ctx, padX, curY, maxW, telemH, 14);
+    ctx.fillStyle = hasBg ? 'rgba(15, 23, 42, 0.78)' : TEAL_BG_TINT;
+    ctx.fill();
+    ctx.strokeStyle = hasBg ? 'rgba(45, 212, 191, 0.70)' : TEAL_BORDER;
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
 
-    // Soundwave visualizer in center
-    const waveCy = curY + cardH * 0.44;
-    drawAudioSoundwave(ctx, width / 2, waveCy, Math.min(540, maxW - 60), 68, hasBg ? '#2DD4BF' : TEAL_PRIMARY);
-
-    ctx.font = '800 20px "Outfit", sans-serif';
-    ctx.fillStyle = hasBg ? '#FFFFFF' : TEXT_DARK;
-    if (hasBg) {
-      ctx.shadowColor = 'rgba(0, 0, 0, 0.90)';
-      ctx.shadowBlur = 6;
-    }
-    ctx.textAlign = 'center';
+    // Left Telemetry Badge
+    ctx.font = '800 15px "Outfit", sans-serif';
+    ctx.fillStyle = '#2DD4BF';
+    ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
-    ctx.fillText('Autonomous Voice & Visual Consistency Matrix', width / 2, curY + cardH - 36);
-    ctx.shadowBlur = 0;
+    ctx.fillText(isGroq01 ? '⚡  KEY HIGHLIGHTS' : '⚡  FAILURE ROOT-CAUSE ANALYSIS', padX + 20, curY + telemH / 2);
+
+    // Center Glowing Audio Soundwave / Pulse
+    const waveW = Math.min(260, maxW * 0.30);
+    const waveX = padX + (maxW - waveW) / 2;
+    drawAudioSoundwave(ctx, waveX, curY + (telemH - 24) / 2, waveW, 24, 24, '#2DD4BF');
+
+    // Right Telemetry Badge
+    ctx.font = '700 13px "Plus Jakarta Sans", sans-serif';
+    ctx.fillStyle = hasBg ? '#FFFFFF' : TEXT_DARK;
+    ctx.textAlign = 'right';
+    ctx.fillText(`● ${insights.length} KEY TAKEAWAYS`, padX + maxW - 20, curY + telemH / 2);
+
+    curY += telemH + 16;
+  }
+
+  // 4. Insight Cards Grid (guard empty array)
+  const gridH = footerY - curY - 14;
+  const gap = 16;
+
+  if (insights.length === 0) {
+    if (post?.highlight_metric && gridH > 80) {
+      drawWhiteTealCard({ ctx, x: padX, y: curY, w: maxW, h: Math.min(130, gridH), radius: 16 });
+      ctx.font = '900 32px "Outfit", sans-serif';
+      ctx.fillStyle = hasBg ? '#2DD4BF' : TEAL_PRIMARY;
+      ctx.textAlign = 'center';
+      ctx.fillText(String(post.highlight_metric), padX + maxW / 2, curY + Math.min(130, gridH) / 2);
+      ctx.textAlign = 'left';
+    }
+    return;
+  }
+
+  if (insights.length >= 4) {
+    const cardW = Math.floor((maxW - gap) / 2);
+    const cardH = Math.max(120, Math.floor((gridH - gap) / 2));
+
+    insights.forEach((item, idx) => {
+      const col = idx % 2;
+      const row = Math.floor(idx / 2);
+      const cx = padX + col * (cardW + gap);
+      const cy = curY + row * (cardH + gap);
+
+      // Card Backing in High-Contrast Dark Glass / Crisp White
+      drawWhiteTealCard({ ctx, x: cx, y: cy, w: cardW, h: cardH, radius: 16 });
+
+      // Glowing Number / Icon Pill in Top Left
+      const numPillW = 54;
+      const numPillH = 28;
+      drawRoundRect(ctx, cx + 18, cy + 18, numPillW, numPillH, 14);
+      ctx.fillStyle = 'rgba(45, 212, 191, 0.18)';
+      ctx.fill();
+      ctx.strokeStyle = '#2DD4BF';
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+
+      ctx.font = '900 14px "Outfit", sans-serif';
+      ctx.fillStyle = '#2DD4BF';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(item.num, cx + 18 + numPillW / 2, cy + 18 + numPillH / 2);
+
+      // Card Title: 19px bold Outfit in #2DD4BF
+      ctx.font = '800 19px "Outfit", sans-serif';
+      ctx.fillStyle = '#2DD4BF';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      if (hasBg) {
+        ctx.shadowColor = 'rgba(0, 0, 0, 0.90)';
+        ctx.shadowBlur = 6;
+      }
+      const titleLines = wrapText(ctx, item.title, cardW - 100);
+      ctx.fillText(titleLines[0] || item.title, cx + 84, cy + 18 + numPillH / 2);
+      ctx.shadowBlur = 0;
+
+      // Card Description: Full 2-line explanation in 14px Plus Jakarta Sans (#CBD5E1)
+      ctx.font = '500 14px "Plus Jakarta Sans", sans-serif';
+      ctx.fillStyle = hasBg ? '#CBD5E1' : TEXT_MUTED;
+      ctx.textBaseline = 'top';
+
+      if (item.desc.includes(';') || item.desc.includes('•') || item.desc.includes('\n')) {
+        const rawBullets = item.desc.split(/[;\n•]/).map(b => b.trim().replace(/^[-*•]\s*/, '')).filter(Boolean).slice(0, 2);
+        let bY = cy + 56;
+        rawBullets.forEach(bullet => {
+          ctx.beginPath();
+          ctx.arc(cx + 24, bY + 8, 3, 0, Math.PI * 2);
+          ctx.fillStyle = '#2DD4BF';
+          ctx.fill();
+
+          ctx.fillStyle = hasBg ? '#CBD5E1' : TEXT_MUTED;
+          ctx.fillText(bullet, cx + 36, bY);
+          bY += 22;
+        });
+      } else {
+        const descLines = wrapText(ctx, item.desc, cardW - 36).slice(0, 2);
+        let descY = cy + 56;
+        descLines.forEach(line => {
+          ctx.fillText(line, cx + 18, descY);
+          descY += 21;
+        });
+      }
+
+      // Bottom-right indicator dot
+      ctx.beginPath();
+      ctx.arc(cx + cardW - 18, cy + cardH - 18, 4, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(45, 212, 191, 0.60)';
+      ctx.fill();
+    });
+  } else {
+    // Graceful 3-card stack if fewer than 4 items (Spacious, agency-grade typography)
+    const cardH = Math.max(110, Math.floor((gridH - (insights.length - 1) * gap) / insights.length));
+    insights.forEach((item, idx) => {
+      const cy = curY + idx * (cardH + gap);
+      drawWhiteTealCard({ ctx, x: padX, y: cy, w: maxW, h: cardH, radius: 16 });
+
+      // Illuminated Number Badge
+      const numW = 60;
+      const numH = 40;
+      const numY = cy + (cardH - numH) / 2;
+      drawRoundRect(ctx, padX + 22, numY, numW, numH, 12);
+      ctx.fillStyle = 'rgba(45, 212, 191, 0.20)';
+      ctx.fill();
+      ctx.strokeStyle = '#2DD4BF';
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+
+      ctx.font = '900 18px "Outfit", sans-serif';
+      ctx.fillStyle = '#2DD4BF';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(item.num, padX + 22 + numW / 2, numY + numH / 2);
+
+      // Card Title
+      const textLeft = padX + 100;
+      const textMaxW = maxW - 124;
+      ctx.font = '800 19px "Outfit", sans-serif';
+      ctx.fillStyle = '#2DD4BF';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'top';
+      if (hasBg) {
+        ctx.shadowColor = 'rgba(0, 0, 0, 0.90)';
+        ctx.shadowBlur = 6;
+      }
+      ctx.fillText(item.title, textLeft, cy + 22);
+      ctx.shadowBlur = 0;
+
+      // Card Description (Multi-line text wrapping with comfortable line height)
+      ctx.font = '500 14px "Plus Jakarta Sans", sans-serif';
+      ctx.fillStyle = hasBg ? '#CBD5E1' : TEXT_MUTED;
+      const descLines = wrapText(ctx, item.desc, textMaxW).slice(0, 2);
+      let descY = cy + 56;
+      descLines.forEach(line => {
+        ctx.fillText(line, textLeft, descY);
+        descY += 23;
+      });
+
+      // Right accent indicator
+      ctx.beginPath();
+      ctx.arc(padX + maxW - 24, cy + cardH / 2, 4.5, 0, Math.PI * 2);
+      ctx.fillStyle = '#2DD4BF';
+      ctx.shadowColor = 'rgba(45, 212, 191, 0.8)';
+      ctx.shadowBlur = 8;
+      ctx.fill();
+      ctx.shadowBlur = 0;
+    });
   }
 }
 
@@ -281,12 +538,14 @@ async function renderCommonDigitalAgency({
   curY += 16;
 
   // 3. 3 Feature Badges Row
-  const pillBadges = (items && items.length > 0) ? items : [
+  const pillBadges = (items && items.length > 0) ? items : (post?.source === 'groq' ? [] : [
     'Turn visitors into leads',
     'Better UX & clear messaging',
     'Strategic CTAs that convert'
-  ];
-  curY = drawFeaturePillsRow(ctx, padX, curY, pillBadges, maxW);
+  ]);
+  if (pillBadges.length > 0) {
+    curY = drawFeaturePillsRow(ctx, padX, curY, pillBadges, maxW);
+  }
 
   // 4. Vector High-Conversion Website Dashboard Mockup
   const dashH = footerY - curY - 20;
@@ -353,19 +612,20 @@ async function renderCommonThoughtLeadership({
 
   ctx.font = '600 18px "Plus Jakarta Sans", sans-serif';
   ctx.fillStyle = hasBg ? '#2DD4BF' : TEAL_PRIMARY;
-  ctx.fillText('Infinitetech AI Insights · Published Weekly', padX + 94, curY + 54);
+  const subCredit = post?.source === 'groq' ? (post?.category || 'Strategic Perspective') : 'Infinitetech AI Insights · Published Weekly';
+  ctx.fillText(subCredit, padX + 94, curY + 54);
 
-  // 3 Action Principles / Core Takeaways filling to footerY
+  // Action Principles / Core Takeaways filling to footerY
   curY += authorCardH + 20;
   const remH = footerY - curY - 14;
-  if (remH > 60) {
+  const principles = (items && items.length > 0) ? items.slice(0, 4) : (post?.source === 'groq' ? [] : [
+    'Speed as a Competitive Moat',
+    'Continuous Iteration Over Stagnation',
+    'Customer-Centric Decision Velocity'
+  ]);
+  if (remH > 60 && principles.length > 0) {
     drawWhiteTealCard({ ctx, x: padX, y: curY, w: maxW, h: remH, radius: 16 });
-    const principles = (items && items.length > 0) ? items.slice(0, 3) : [
-      'Speed as a Competitive Moat',
-      'Continuous Iteration Over Stagnation',
-      'Customer-Centric Decision Velocity'
-    ];
-    const pW = Math.round((maxW - 32) / 3);
+    const pW = Math.round((maxW - (8 * (principles.length + 1))) / principles.length);
     principles.forEach((p, idx) => {
       const px = padX + 16 + (idx * (pW + 8));
       drawRoundRect(ctx, px, curY + 14, pW, remH - 28, 12);
@@ -382,9 +642,14 @@ async function renderCommonThoughtLeadership({
       ctx.textAlign = 'center';
       ctx.fillText(`0${idx + 1}`, px + pW / 2, curY + remH * 0.40);
 
-      ctx.font = '800 14px "Plus Jakarta Sans", sans-serif';
+      const rawText = (typeof p === 'object' && p !== null) ? (p.title || p.name || '') : String(p || '');
+      const cleanTitle = rawText.includes(':') ? rawText.split(':')[0].trim() : rawText.trim();
+      ctx.font = '800 13px "Plus Jakarta Sans", sans-serif';
       ctx.fillStyle = hasBg ? '#FFFFFF' : TEXT_DARK;
-      ctx.fillText(p, px + pW / 2, curY + remH * 0.70);
+      const titleLines = wrapText(ctx, cleanTitle, pW - 16).slice(0, 2);
+      titleLines.forEach((tl, tlIdx) => {
+        ctx.fillText(tl, px + pW / 2, curY + remH * 0.58 + (tlIdx * 18));
+      });
     });
     ctx.textAlign = 'left';
   }
@@ -514,46 +779,54 @@ async function renderCommonIndustryReport({
   curY = drawPosterTagline(ctx, tagline, padX, curY, maxW, 'left', isLandscape ? 17 : 22);
   curY += 20;
 
-  // 3 Massive Stat Metric Cards (Filled, Zero Empty Space)
-  const cardW = Math.round((maxW - 36) / 3);
+  // Massive Stat Metric Cards (dynamic in Groq mode; default benchmarks in legacy presets)
+  const isGroq05 = post?.source === 'groq';
+  const groqItems05 = isGroq05
+    ? (Array.isArray(items) ? items : []).slice(0, 3).map((pt, i) => ({
+        num: post?.highlight_metric && i === 0 ? String(post.highlight_metric) : `0${i + 1}`,
+        label: typeof pt === 'string' && pt.includes(':') ? pt.split(':')[0].trim() : `Insight 0${i + 1}`,
+        desc: typeof pt === 'string' && pt.includes(':') ? pt.split(':').slice(1).join(':').trim() : String(pt || '')
+      }))
+    : [
+        { num: '+280%', label: 'Revenue Acceleration', desc: 'Teams automating visual pipelines experience 2.8x higher throughput.' },
+        { num: '3.2x', label: 'Velocity Multiplier', desc: 'From weeks of manual design iterations to real-time agentic synthesis.' },
+        { num: '99.4%', label: 'Executive Adoption', desc: 'Enterprises prioritizing AI governance report near-zero compliance incidents.' }
+      ];
+
   const cardH = Math.min(230, footerY - curY - 20);
+  if (groqItems05.length > 0) {
+    const cardW = Math.round((maxW - (18 * (groqItems05.length - 1))) / groqItems05.length);
+    groqItems05.forEach((st, idx) => {
+      const cardX = padX + (idx * (cardW + 18));
+      drawWhiteTealCard({ ctx, x: cardX, y: curY, w: cardW, h: cardH, radius: 18 });
 
-  const stats = [
-    { num: '+280%', label: 'Revenue Acceleration', desc: 'Teams automating visual pipelines experience 2.8x higher throughput.' },
-    { num: '3.2x', label: 'Velocity Multiplier', desc: 'From weeks of manual design iterations to real-time agentic synthesis.' },
-    { num: '99.4%', label: 'Executive Adoption', desc: 'Enterprises prioritizing AI governance report near-zero compliance incidents.' }
-  ];
+      // Number header in Teal Gradient
+      ctx.font = '900 42px "Outfit", sans-serif';
+      ctx.fillStyle = hasBg ? '#2DD4BF' : TEAL_PRIMARY;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'top';
+      ctx.fillText(st.num, cardX + 22, curY + 22);
 
-  stats.forEach((st, idx) => {
-    const cardX = padX + (idx * (cardW + 18));
-    drawWhiteTealCard({ ctx, x: cardX, y: curY, w: cardW, h: cardH, radius: 18 });
+      // Label
+      ctx.font = '900 20px "Outfit", sans-serif';
+      ctx.fillStyle = hasBg ? '#FFFFFF' : TEXT_DARK;
+      if (hasBg) {
+        ctx.shadowColor = 'rgba(0, 0, 0, 0.90)';
+        ctx.shadowBlur = 6;
+      }
+      ctx.fillText(wrapText(ctx, st.label, cardW - 44)[0] || st.label, cardX + 22, curY + 78);
+      ctx.shadowBlur = 0;
 
-    // Number header in Teal Gradient
-    ctx.font = '900 52px "Outfit", sans-serif';
-    ctx.fillStyle = hasBg ? '#2DD4BF' : TEAL_PRIMARY;
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'top';
-    ctx.fillText(st.num, cardX + 22, curY + 22);
-
-    // Label
-    ctx.font = '900 22px "Outfit", sans-serif';
-    ctx.fillStyle = hasBg ? '#FFFFFF' : TEXT_DARK;
-    if (hasBg) {
-      ctx.shadowColor = 'rgba(0, 0, 0, 0.90)';
-      ctx.shadowBlur = 6;
-    }
-    ctx.fillText(st.label, cardX + 22, curY + 84);
-    ctx.shadowBlur = 0;
-
-    // Description
-    ctx.font = '500 17px "Plus Jakarta Sans", sans-serif';
-    ctx.fillStyle = hasBg ? '#CBD5E1' : TEXT_MUTED;
-    let descY = curY + 120;
-    wrapText(ctx, st.desc, cardW - 44).slice(0, 3).forEach(line => {
-      ctx.fillText(line, cardX + 22, descY);
-      descY += 24;
+      // Description
+      ctx.font = '500 16px "Plus Jakarta Sans", sans-serif';
+      ctx.fillStyle = hasBg ? '#CBD5E1' : TEXT_MUTED;
+      let descY = curY + 114;
+      wrapText(ctx, st.desc, cardW - 44).slice(0, 3).forEach(line => {
+        ctx.fillText(line, cardX + 22, descY);
+        descY += 24;
+      });
     });
-  });
+  }
 }
 
 /**
@@ -600,12 +873,14 @@ async function renderCommonProblemSolution({
   ctx.fillStyle = hasBg ? '#FFA4B0' : '#E11D48';
   ctx.fillText('❌  The Old Manual Way', leftX + 24, curY + 24);
 
-  const oldPoints = [
-    'Days waiting for agency revisions',
-    'Inconsistent brand typography & styles',
-    'Bottlenecks in creative marketing cycles',
-    'High overhead with zero automation'
-  ];
+  const oldPoints = (post?.beforePoints && post.beforePoints.length > 0)
+    ? post.beforePoints.slice(0, 4)
+    : [
+        'Days waiting for agency revisions',
+        'Inconsistent brand typography & styles',
+        'Bottlenecks in creative marketing cycles',
+        'High overhead with zero automation'
+      ];
   let pY1 = curY + 76;
   oldPoints.forEach(pt => {
     drawRoundRect(ctx, leftX + 20, pY1, colW - 40, 52, 10);
@@ -630,14 +905,18 @@ async function renderCommonProblemSolution({
   ctx.font = '900 24px "Outfit", sans-serif';
   ctx.fillStyle = hasBg ? '#5EEAD4' : TEAL_PRIMARY;
   ctx.textBaseline = 'top';
-  ctx.fillText('✅  The Infinitetech AI Way', rightX + 24, curY + 24);
+  ctx.fillText(post?.source === 'groq' ? '✅  Key Advantages' : '✅  The Infinitetech AI Way', rightX + 24, curY + 24);
 
-  const newPoints = (items && items.length > 0) ? items : [
-    'Sub-second poster generation on canvas',
-    'Guaranteed brand voice & font consistency',
-    'Instant bulk synthesis across channels',
-    '10x higher marketing velocity & conversion'
-  ];
+  const newPoints = (post?.afterPoints && post.afterPoints.length > 0)
+    ? post.afterPoints.slice(0, 4)
+    : (items && items.length > 0)
+    ? items.map(it => typeof it === 'object' ? (it.title ? `${it.title}: ${it.desc || ''}` : it.desc) : it).slice(0, 4)
+    : (post?.source === 'groq' ? [] : [
+        'Sub-second poster generation on canvas',
+        'Guaranteed brand voice & font consistency',
+        'Instant bulk synthesis across channels',
+        '10x higher marketing velocity & conversion'
+      ]);
   let pY2 = curY + 76;
   newPoints.forEach(pt => {
     drawRoundRect(ctx, rightX + 20, pY2, colW - 40, 52, 10);
@@ -683,14 +962,53 @@ async function renderCommonRoadmap({
   curY = drawPosterTagline(ctx, tagline, padX, curY, maxW, 'left', isLandscape ? 17 : 22);
   curY += 16;
 
-  // 5 Step Connected Horizontal Capsules
-  const steps = [
-    { num: '01', title: 'Brand Blueprint Audit', desc: 'Formalize typography, core hex codes, and messaging hierarchy.' },
-    { num: '02', title: 'Content Engine Synthesis', desc: 'Deploy autonomous agentic models to draft high-converting copy.' },
-    { num: '03', title: 'Dynamic Layout Matrix', desc: 'Automate vector canvas generation with zero visual distortion.' },
-    { num: '04', title: 'Multi-Channel Distribution', desc: 'Schedule auto-posts to LinkedIn, X, and Instagram in 1 click.' },
-    { num: '05', title: 'Feedback & Compounding', desc: 'Measure audience engagement to iteratively refine messaging.' }
-  ];
+  // Dynamic Connected Roadmap / Progression Stages (never force synthetic stages when Groq omitted)
+  const rawSteps = (Array.isArray(post?.stages) && post.stages.length > 0)
+    ? post.stages.map((st, i) => ({ num: `0${i+1}`, title: st, desc: '' }))
+    : (items && items.length > 0)
+    ? items
+    : (post?.source === 'groq' ? [] : [
+      { num: '01', title: 'Foundations & Core Engineering', desc: 'Proficiency in systems, architecture & data structures.' },
+      { num: '02', title: 'Distributed Systems & Microservices', desc: 'Scalable service mesh, queues, and containerization.' },
+      { num: '03', title: 'Production AI & Autonomous Models', desc: 'MLOps pipelines, model evaluation & high availability.' },
+      { num: '04', title: 'Principal Engineering & Leadership', desc: 'Strategic architecture, roadmap ownership & team mentorship.' }
+    ]);
+
+  const steps = rawSteps.slice(0, 5).map((st, idx) => {
+    if (typeof st === 'object' && st !== null) {
+      return {
+        num: st.num || `0${idx + 1}`,
+        title: st.title || st.name || `Stage 0${idx + 1}`,
+        desc: st.desc || st.description || ''
+      };
+    }
+    const str = String(st || '').trim();
+    const colonIdx = str.search(/[:–—]/);
+    if (colonIdx > 0) {
+      return {
+        num: `0${idx + 1}`,
+        title: str.slice(0, colonIdx).trim(),
+        desc: str.slice(colonIdx + 1).trim()
+      };
+    }
+    return {
+      num: `0${idx + 1}`,
+      title: str,
+      desc: ''
+    };
+  });
+
+  if (steps.length === 0 && post?.description) {
+    drawWhiteTealCard({ ctx, x: padX, y: curY, w: maxW, h: Math.min(200, footerY - curY - 20), radius: 14 });
+    ctx.font = '600 18px "Plus Jakarta Sans", sans-serif';
+    ctx.fillStyle = hasBg ? '#FFFFFF' : TEXT_DARK;
+    let dY = curY + 38;
+    wrapText(ctx, post.description, maxW - 48).slice(0, 4).forEach((line) => {
+      ctx.fillText(line, padX + 24, dY);
+      dY += 28;
+    });
+    return;
+  }
 
   const stepH = 64;
   steps.forEach((st, idx) => {
@@ -768,40 +1086,49 @@ async function renderCommonDidYouKnow({
   ctx.shadowBlur = 0;
   curY += 24;
 
-  // Huge 110px Stat Card with Insight Box
+  // Stat Card with Insight Box
+  const isGroq08 = post?.source === 'groq';
   const cardH = footerY - curY - 20;
   drawWhiteTealCard({ ctx, x: padX, y: curY, w: maxW, h: cardH, radius: 20 });
 
-  ctx.font = '900 110px "Outfit", sans-serif';
-  ctx.fillStyle = hasBg ? '#2DD4BF' : TEAL_PRIMARY;
-  ctx.fillText('6x', padX + 40, curY + 36);
+  if (!isGroq08 || post?.highlight_metric) {
+    ctx.font = `900 ${isGroq08 ? 54 : 110}px "Outfit", sans-serif`;
+    ctx.fillStyle = hasBg ? '#2DD4BF' : TEAL_PRIMARY;
+    ctx.fillText(isGroq08 ? String(post.highlight_metric) : '6x', padX + 40, curY + 36);
+  }
 
-  ctx.font = '900 32px "Outfit", sans-serif';
+  const textOffsetX = (!isGroq08 || post?.highlight_metric) ? 220 : 40;
+  ctx.font = '900 30px "Outfit", sans-serif';
   ctx.fillStyle = hasBg ? '#FFFFFF' : TEXT_DARK;
   if (hasBg) {
     ctx.shadowColor = 'rgba(0, 0, 0, 0.90)';
     ctx.shadowBlur = 6;
   }
-  ctx.fillText('Higher Conversion & Retention', padX + 220, curY + 48);
+  ctx.fillText(isGroq08 ? (post?.category || 'KEY INSIGHT') : 'Higher Conversion & Retention', padX + textOffsetX, curY + 48);
   ctx.shadowBlur = 0;
 
-  ctx.font = '600 22px "Plus Jakarta Sans", sans-serif';
+  ctx.font = '600 20px "Plus Jakarta Sans", sans-serif';
   ctx.fillStyle = hasBg ? '#CBD5E1' : TEXT_MUTED;
   let dY = curY + 98;
-  wrapText(ctx, tagline || 'Audiences process visual graphics 60,000 times faster than text. High-fidelity agency posters consistently drive higher CTR and engagement.', maxW - 260).forEach(l => {
-    ctx.fillText(l, padX + 220, dY);
-    dY += 32;
-  });
+  const desc08 = tagline || (isGroq08 ? '' : 'Audiences process visual graphics 60,000 times faster than text. High-fidelity agency posters consistently drive higher CTR and engagement.');
+  if (desc08) {
+    wrapText(ctx, desc08, maxW - textOffsetX - 40).forEach(l => {
+      ctx.fillText(l, padX + textOffsetX, dY);
+      dY += 30;
+    });
+  }
 
-  // 3 Complementary Research Metrics inside card
+  // Complementary Research Metrics inside card
   const subY = curY + cardH - 100;
-  if (subY > dY + 16) {
-    const researchBadges = (items && items.length > 0) ? items.slice(0, 3) : [
+  const researchBadges = (items && items.length > 0)
+    ? items.slice(0, 4)
+    : (isGroq08 ? [] : [
       '60,000x Faster Processing',
       '82% Increased Recall',
       '4.2x Organic Shares'
-    ];
-    const bW = Math.round((maxW - 64) / 3);
+    ]);
+  if (subY > dY + 16 && researchBadges.length > 0) {
+    const bW = Math.round((maxW - 48 - (8 * (researchBadges.length - 1))) / researchBadges.length);
     researchBadges.forEach((rb, idx) => {
       const bx = padX + 24 + (idx * (bW + 8));
       drawRoundRect(ctx, bx, subY, bW, 76, 12);
@@ -811,14 +1138,10 @@ async function renderCommonDidYouKnow({
       ctx.lineWidth = 1;
       ctx.stroke();
 
-      ctx.font = '900 16px "Outfit", sans-serif';
+      ctx.font = '800 14px "Outfit", sans-serif';
       ctx.fillStyle = hasBg ? '#2DD4BF' : TEAL_PRIMARY;
       ctx.textAlign = 'center';
-      ctx.fillText(rb, bx + bW / 2, subY + 32);
-
-      ctx.font = '600 12px "Plus Jakarta Sans", sans-serif';
-      ctx.fillStyle = hasBg ? '#CBD5E1' : TEXT_MUTED;
-      ctx.fillText('Empirically Verified', bx + bW / 2, subY + 56);
+      ctx.fillText(wrapText(ctx, String(rb), bW - 16)[0] || String(rb), bx + bW / 2, subY + 38);
     });
     ctx.textAlign = 'left';
   }
@@ -925,31 +1248,40 @@ async function renderCommonCaseStudy({
   curY = drawPosterTagline(ctx, tagline, padX, curY, maxW, 'left', isLandscape ? 17 : 22);
   curY += 16;
 
-  // 3 Metric Pills
-  const metrics = [
-    { label: 'MRR Growth', val: '+240%' },
-    { label: 'Organic Inbound', val: '4.8x' },
-    { label: 'CAC Reduction', val: '-42%' }
-  ];
-  const metW = Math.round((maxW - 36) / 3);
-  metrics.forEach((m, i) => {
-    const mx = padX + (i * (metW + 18));
-    drawWhiteTealCard({ ctx, x: mx, y: curY, w: metW, h: 96, radius: 14 });
+  // Metric Pills (non-Groq only unless items supplied)
+  const isGroq10 = post?.source === 'groq';
+  const metrics = isGroq10
+    ? (Array.isArray(items) ? items : []).slice(0, 3).map((pt, i) => ({
+        label: `Point 0${i + 1}`,
+        val: typeof pt === 'string' && pt.includes(':') ? pt.split(':')[0].trim() : wrapText(ctx, String(pt || ''), 200)[0] || ''
+      }))
+    : [
+        { label: 'MRR Growth', val: '+240%' },
+        { label: 'Organic Inbound', val: '4.8x' },
+        { label: 'CAC Reduction', val: '-42%' }
+      ];
 
-    ctx.font = '900 36px "Outfit", sans-serif';
-    ctx.fillStyle = hasBg ? '#2DD4BF' : TEAL_PRIMARY;
-    ctx.textAlign = 'center';
-    ctx.fillText(m.val, mx + metW / 2, curY + 16);
+  if (metrics.length > 0) {
+    const metW = Math.round((maxW - (18 * (metrics.length - 1))) / metrics.length);
+    metrics.forEach((m, i) => {
+      const mx = padX + (i * (metW + 18));
+      drawWhiteTealCard({ ctx, x: mx, y: curY, w: metW, h: 96, radius: 14 });
 
-    ctx.font = '700 16px "Plus Jakarta Sans", sans-serif';
-    ctx.fillStyle = hasBg ? '#CBD5E1' : TEXT_MUTED;
-    ctx.fillText(m.label, mx + metW / 2, curY + 62);
-  });
-  curY += 120;
+      ctx.font = `900 ${isGroq10 ? 20 : 36}px "Outfit", sans-serif`;
+      ctx.fillStyle = hasBg ? '#2DD4BF' : TEAL_PRIMARY;
+      ctx.textAlign = 'center';
+      ctx.fillText(m.val, mx + metW / 2, curY + 26);
 
-  // Client Quote Box
+      ctx.font = '700 14px "Plus Jakarta Sans", sans-serif';
+      ctx.fillStyle = hasBg ? '#CBD5E1' : TEXT_MUTED;
+      ctx.fillText(m.label, mx + metW / 2, curY + 64);
+    });
+    curY += 120;
+  }
+
+  // Client Quote Box (non-Groq only, or post.description if Groq)
   const qH = footerY - curY - 20;
-  if (qH > 90) {
+  if (qH > 90 && !isGroq10) {
     drawWhiteTealCard({ ctx, x: padX, y: curY, w: maxW, h: qH, radius: 16 });
     ctx.font = 'italic 700 22px "Plus Jakarta Sans", sans-serif';
     ctx.fillStyle = hasBg ? '#FFFFFF' : TEXT_DARK;
@@ -964,6 +1296,16 @@ async function renderCommonCaseStudy({
     ctx.font = '800 18px "Outfit", sans-serif';
     ctx.fillStyle = hasBg ? '#2DD4BF' : TEAL_PRIMARY;
     ctx.fillText('— Alex Morgan, VP Marketing at CloudFlow', padX + 30, curY + 66);
+  } else if (qH > 90 && isGroq10 && post?.description) {
+    drawWhiteTealCard({ ctx, x: padX, y: curY, w: maxW, h: qH, radius: 16 });
+    ctx.font = '600 18px "Plus Jakarta Sans", sans-serif';
+    ctx.fillStyle = hasBg ? '#FFFFFF' : TEXT_DARK;
+    ctx.textAlign = 'left';
+    let qY = curY + 34;
+    wrapText(ctx, post.description, maxW - 60).slice(0, 3).forEach(line => {
+      ctx.fillText(line, padX + 30, qY);
+      qY += 28;
+    });
   }
 }
 
@@ -1300,7 +1642,9 @@ async function renderCommonPodcastSpotlight({
 
   // Big Soundwave bars in center
   const waveCy = curY + soundCardH * 0.50;
-  drawAudioSoundwave(ctx, width / 2, waveCy, Math.min(600, maxW - 60), 84, hasBg ? '#2DD4BF' : TEAL_PRIMARY);
+  const pWaveW = Math.min(600, maxW - 60);
+  const pWaveX = padX + (maxW - pWaveW) / 2;
+  drawAudioSoundwave(ctx, pWaveX, waveCy - 42, pWaveW, 84, 28, hasBg ? '#2DD4BF' : TEAL_PRIMARY);
 
   ctx.font = '900 24px "Outfit", sans-serif';
   ctx.fillStyle = hasBg ? '#FFFFFF' : TEXT_DARK;
@@ -1352,11 +1696,11 @@ async function renderCommonBookRecommendations({
   const rightW = width - rightX - padX;
   const cardH = 92;
 
-  const takeaways = (items && items.length > 0) ? items.slice(0, 3) : [
+  const takeaways = (items && items.length > 0) ? items.slice(0, 4) : (post?.source === 'groq' ? [] : [
     'Managerial Leverage: Output is the output of the units under your supervision.',
     'Early Warning Indicators: Design operational metrics that signal shifts early.',
     'Objective Assessment: Gauge performance strictly through tangible output.'
-  ];
+  ]);
 
   takeaways.forEach((item, idx) => {
     const cy = curY + (idx * (cardH + 16));
@@ -1433,8 +1777,18 @@ async function renderCommonBoldStatement({
   curY = drawPosterTagline(ctx, tagline, padX, curY, maxW, 'left', isLandscape ? 18 : 24);
   curY += 20;
 
-  // 4 Core Flywheel Nodes
-  const nodes = ['1. Streamline Workflows', '2. Automate Production', '3. Compound Velocity', '4. Scale ROI'];
+  // Core Flywheel Nodes (Groq: render only provided items)
+  const isGroq17 = post?.source === 'groq';
+  const nodes = isGroq17
+    ? (Array.isArray(items) ? items : []).slice(0, 4).map((pt, i) => ({
+        title: `0${i + 1}. ${typeof pt === 'string' && pt.includes(':') ? pt.split(':')[0].trim() : 'KEY TAKEAWAY'}`,
+        desc: typeof pt === 'string' && pt.includes(':') ? pt.split(':').slice(1).join(':').trim() : String(pt || '')
+      }))
+    : ['1. Streamline Workflows', '2. Automate Production', '3. Compound Velocity', '4. Scale ROI'].map((n, idx) => ({
+        title: n,
+        desc: items[idx] || 'Autonomous execution across all channels.'
+      }));
+
   const cardW = Math.round((maxW - 18) / 2);
   const cardH = 78;
 
@@ -1446,13 +1800,15 @@ async function renderCommonBoldStatement({
 
     drawWhiteTealCard({ ctx, x: cx, y: cy, w: cardW, h: cardH, radius: 14 });
 
-    ctx.font = '900 20px "Outfit", sans-serif';
+    ctx.font = '900 18px "Outfit", sans-serif';
     ctx.fillStyle = hasBg ? '#2DD4BF' : TEAL_PRIMARY;
-    ctx.fillText(node, cx + 20, cy + 18);
+    ctx.fillText(wrapText(ctx, node.title, cardW - 40)[0] || node.title, cx + 20, cy + 18);
 
-    ctx.font = '600 15px "Plus Jakarta Sans", sans-serif';
-    ctx.fillStyle = hasBg ? '#CBD5E1' : TEXT_MUTED;
-    ctx.fillText(items[idx] || 'Autonomous execution across all channels.', cx + 20, cy + 44);
+    if (node.desc) {
+      ctx.font = '600 14px "Plus Jakarta Sans", sans-serif';
+      ctx.fillStyle = hasBg ? '#CBD5E1' : TEXT_MUTED;
+      ctx.fillText(wrapText(ctx, node.desc, cardW - 40)[0] || node.desc, cx + 20, cy + 44);
+    }
   });
 }
 
@@ -1489,12 +1845,12 @@ async function renderCommonEnterpriseChecklist({
   const leftW = Math.round(width * (isLandscape ? 0.52 : 0.55));
   const cardH = 68;
 
-  const questions = (items && items.length > 0) ? items.slice(0, 4) : [
+  const questions = (items && items.length > 0) ? items.slice(0, 4) : (post?.source === 'groq' ? [] : [
     '1. Are your knowledge silos unified for retrieval?',
     '2. Have you automated repetitive visual & content tasks?',
     '3. Is customer support responsive within sub-second SLAs?',
     '4. Are your developers equipped with autonomous agentic tools?'
-  ];
+  ]);
 
   questions.forEach(q => {
     drawWhiteTealCard({ ctx, x: padX, y: curY, w: leftW, h: cardH, radius: 14 });
@@ -1643,11 +1999,11 @@ async function renderCommonVisionManifesto({
   curY += 20;
 
   // 3 Manifesto Pillar Cards
-  const pillars = (items && items.length > 0) ? items.slice(0, 3) : [
+  const pillars = (items && items.length > 0) ? items.slice(0, 4) : (post?.source === 'groq' ? [] : [
     'Autonomous Execution: Eliminating repetitive friction from creative engineering.',
     'Privacy First & Local Compute: Zero monthly subscriptions or server lock-in.',
     'Compounding Leverage: Giving modern founders the capability of an enterprise.'
-  ];
+  ]);
 
   const pillH = 88;
   pillars.forEach((p, idx) => {
@@ -1702,12 +2058,12 @@ function parseBeforeAfterData(post, items) {
   }
 
   if (beforeList.length === 0 || afterList.length === 0) {
-    const rawList = (items && items.length > 0) ? items : [
+    const rawList = (items && items.length > 0) ? items : (post?.source === 'groq' ? [] : [
       'Manual agency revisions take 2+ weeks per campaign',
       'Inconsistent branding & fragmented messaging across channels',
       'Instant 1-click multi-format vector synthesis',
       '100% brand consistency & compounding organic reach'
-    ];
+    ]);
     const explicitBefore = rawList.filter(p => /^before\b/i.test(p.trim()));
     const explicitAfter = rawList.filter(p => /^after\b/i.test(p.trim()));
 
@@ -1721,17 +2077,19 @@ function parseBeforeAfterData(post, items) {
     }
   }
 
-  if (beforeList.length === 0) {
-    beforeList = [
-      'Manual agency revisions take 2+ weeks per campaign',
-      'Inconsistent branding & fragmented messaging across channels'
-    ];
-  }
-  if (afterList.length === 0) {
-    afterList = [
-      'Instant 1-click multi-format vector synthesis',
-      '100% brand consistency & compounding organic reach'
-    ];
+  if (post?.source !== 'groq') {
+    if (beforeList.length === 0) {
+      beforeList = [
+        'Manual agency revisions take 2+ weeks per campaign',
+        'Inconsistent branding & fragmented messaging across channels'
+      ];
+    }
+    if (afterList.length === 0) {
+      afterList = [
+        'Instant 1-click multi-format vector synthesis',
+        '100% brand consistency & compounding organic reach'
+      ];
+    }
   }
 
   return { beforeList, afterList };

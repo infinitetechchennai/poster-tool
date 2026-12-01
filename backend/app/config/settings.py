@@ -2,12 +2,21 @@ import os
 from dotenv import load_dotenv
 from pydantic_settings import BaseSettings
 
-# Load environment variables from .env
-load_dotenv()
+# Load environment variables from backend/.env or root .env
+_backend_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+_backend_env = os.path.join(_backend_dir, ".env")
+_root_env = os.path.join(_backend_dir, "..", ".env")
+
+if os.path.exists(_backend_env):
+    load_dotenv(_backend_env)
+elif os.path.exists(_root_env):
+    load_dotenv(_root_env)
+else:
+    load_dotenv()
 
 class Settings(BaseSettings):
     PROJECT_NAME: str = "InfiniteTech AI Poster Studio"
-    VERSION: str = "2.0.0"
+    VERSION: str = "2.1.0"
     
     # Database
     PGDATABASE: str = os.environ.get("PGDATABASE", "ai_img")
@@ -16,8 +25,12 @@ class Settings(BaseSettings):
     PGHOST: str = os.environ.get("PGHOST", "localhost")
     PGPORT: str = os.environ.get("PGPORT", "5432")
     
-    # Chrome Binary
+    # Google Chrome Binary (Headless Rendering)
     CHROME_BIN: str = os.environ.get("CHROME_BIN", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
+    
+    # Groq AI Service (Server-side Only — Never expose to client!)
+    GROQ_API_KEY: str = os.environ.get("GROQ_API_KEY", "")
+    GROQ_MODEL: str = os.environ.get("GROQ_MODEL", "qwen/qwen3.8-27b")
     
     # Pollinations AI
     POLLINATIONS_API_KEY: str = os.environ.get("POLLINATIONS_API_KEY", "")
