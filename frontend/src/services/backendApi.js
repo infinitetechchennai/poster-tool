@@ -127,5 +127,132 @@ export const backendApi = {
       throw new Error(err.detail || 'Backend rendering failed');
     }
     return await res.json();
+  },
+
+  // -------------------------------------------------------------------------
+  // Google Business Profile OAuth & Location Selection
+  // -------------------------------------------------------------------------
+  async getGoogleStatus() {
+    try {
+      const res = await fetch('/api/google/status');
+      if (!res.ok) throw new Error(`Failed to fetch Google status: ${res.status}`);
+      return await res.json();
+    } catch (err) {
+      console.warn('Google status unavailable:', err);
+      return {
+        platform: 'google_business_profile',
+        oauth_configured: false,
+        connected: false,
+        status: 'disconnected',
+        api_access_status: 'not_configured'
+      };
+    }
+  },
+
+  async startGoogleOAuth() {
+    const res = await fetch('/api/google/oauth/start');
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.detail || 'Failed to start Google OAuth');
+    }
+    return await res.json();
+  },
+
+  async disconnectGoogle() {
+    const res = await fetch('/api/google/disconnect', { method: 'POST' });
+    if (!res.ok) throw new Error('Failed to disconnect Google account');
+    return await res.json();
+  },
+
+  async getGoogleAccounts() {
+    const res = await fetch('/api/google/accounts');
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      const msg = err.detail?.message || err.detail || 'Failed to fetch Google accounts';
+      throw new Error(msg);
+    }
+    return await res.json();
+  },
+
+  async getGoogleLocations(accountId) {
+    const res = await fetch(`/api/google/accounts/${encodeURIComponent(accountId)}/locations`);
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      const msg = err.detail?.message || err.detail || 'Failed to fetch Google locations';
+      throw new Error(msg);
+    }
+    return await res.json();
+  },
+
+  async selectGoogleLocation(payload) {
+    const res = await fetch('/api/google/location/select', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.detail || 'Failed to save Google location');
+    }
+    return await res.json();
+  },
+
+  async previewGooglePayload(payload) {
+    const res = await fetch('/api/google/format-preview', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    return await res.json();
+  },
+
+  // -------------------------------------------------------------------------
+  // Multi-Platform Publishing, Scheduling & History
+  // -------------------------------------------------------------------------
+  async createOrPublishPost(payload) {
+    const res = await fetch('/api/publishing/posts', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.detail || 'Failed to publish or schedule post');
+    }
+    return await res.json();
+  },
+
+  async getPublishedPosts(limit = 50) {
+    try {
+      const res = await fetch(`/api/publishing/posts?limit=${limit}`);
+      if (!res.ok) throw new Error(`Failed to fetch publishing history: ${res.status}`);
+      return await res.json();
+    } catch (err) {
+      console.warn('Publishing history unavailable:', err);
+      return { total: 0, posts: [] };
+    }
+  },
+
+  async publishPostNow(postId) {
+    const res = await fetch(`/api/publishing/posts/${encodeURIComponent(postId)}/publish`, {
+      method: 'POST'
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.detail || 'Failed to publish post');
+    }
+    return await res.json();
+  },
+
+  async retryPostPlatform(postId, platform) {
+    const res = await fetch(
+      `/api/publishing/posts/${encodeURIComponent(postId)}/retry/${encodeURIComponent(platform)}`,
+      { method: 'POST' }
+    );
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.detail || `Failed to retry ${platform}`);
+    }
+    return await res.json();
   }
 };

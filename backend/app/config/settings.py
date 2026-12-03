@@ -36,6 +36,17 @@ class Settings(BaseSettings):
     POLLINATIONS_API_KEY: str = os.environ.get("POLLINATIONS_API_KEY", "")
     POLLINATIONS_BASE_URL: str = os.environ.get("POLLINATIONS_BASE_URL", "https://gen.pollinations.ai")
     POLLINATIONS_DEFAULT_MODEL: str = os.environ.get("POLLINATIONS_DEFAULT_MODEL", "black-forest-labs/flux.1-schnell")
+
+    # Google Business Profile OAuth 2.0 & API (Server-side Only — Never expose secrets!)
+    GOOGLE_CLIENT_ID: str = os.environ.get("GOOGLE_CLIENT_ID", "")
+    GOOGLE_CLIENT_SECRET: str = os.environ.get("GOOGLE_CLIENT_SECRET", "")
+    GOOGLE_REDIRECT_URI: str = os.environ.get("GOOGLE_REDIRECT_URI", "http://127.0.0.1:8000/api/google/oauth/callback")
+    GOOGLE_OAUTH_SCOPES: str = os.environ.get(
+        "GOOGLE_OAUTH_SCOPES",
+        "https://www.googleapis.com/auth/business.manage openid email"
+    )
+    PUBLIC_BASE_URL: str = os.environ.get("PUBLIC_BASE_URL", "")
+    FRONTEND_URL: str = os.environ.get("FRONTEND_URL", "http://localhost:5173")
     
     # Paths
     BASE_DIR: str = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))

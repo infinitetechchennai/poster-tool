@@ -2,6 +2,7 @@ import os
 import uuid
 import psycopg2
 from typing import List, Optional, Dict, Any
+from contextlib import asynccontextmanager
 from fastapi import FastAPI, HTTPException, Query, Body, UploadFile, File, Form
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import HTMLResponse, FileResponse, JSONResponse
@@ -15,14 +16,31 @@ from backend.app.schemas.pollinations import PollinationsGenerateRequest, Pollin
 from backend.app.services.pollinations.pollinations_service import pollinations_service
 from backend.app.schemas.groq import GroqGenerateRequest, GroqGenerateResponse
 from backend.app.services.groq.groq_service import backend_groq_service
+from backend.app.routers.google_business import router as google_business_router
+from backend.app.routers.publishing import router as publishing_router
+from backend.app.services.publishing.scheduler_service import publishing_scheduler
 from engine.intent_service import IntentExpansionService
 from engine.renderer import PosterRenderer
+
+
+@asynccontextmanager
+async def lifespan(app_instance: FastAPI):
+    publishing_scheduler.start()
+    try:
+        yield
+    finally:
+        await publishing_scheduler.stop()
+
 
 app = FastAPI(
     title="InfiniteTech AI Poster Studio",
     version=settings.VERSION,
-    description="Professional, template-based marketing poster platform for InfiniteTech AI"
+    description="Professional, template-based marketing poster platform for InfiniteTech AI",
+    lifespan=lifespan,
 )
+
+app.include_router(google_business_router)
+app.include_router(publishing_router)
 
 # CORS Middleware
 app.add_middleware(

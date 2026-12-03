@@ -4,6 +4,7 @@ import TopicInput from '../components/TopicInput';
 import ContentEditor from '../components/ContentEditor';
 import ImagePreview from '../components/ImagePreview';
 import ImageControls from '../components/ImageControls';
+import PublishToPlatformsPanel from '../components/PublishToPlatformsPanel';
 import { generatePostContent, generateMatchingDescription, buildContextualImagePrompt, generateSmartCategoryContent } from '../services/contentGenerator';
 import { groqService } from '../services/groqService';
 import { pollinationsService } from '../services/pollinationsService';
@@ -1279,6 +1280,13 @@ export default function CreatePost({
               onSavePost={handleSavePost}
               onShowToast={onShowToast}
               isSaved={isSaved}
+            />
+
+            <PublishToPlatformsPanel
+              post={post}
+              brand={brand}
+              canvasRef={canvasRef}
+              onShowToast={onShowToast}
             />
           </div>
 

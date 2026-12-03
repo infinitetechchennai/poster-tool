@@ -10,7 +10,12 @@ import {
   X,
   FileSpreadsheet,
   Search,
-  Sparkles
+  Sparkles,
+  CheckCircle2,
+  AlertCircle,
+  Clock,
+  RefreshCw,
+  Send
 } from 'lucide-react';
 import { storageService } from '../services/storageService';
 import { exportService } from '../services/exportService';
@@ -25,6 +30,13 @@ export default function MyPosts({
   const [posts, setPosts] = useState([]);
   const [searchQuery, setSearchQuery] = useState('');
   const [previewModalPost, setPreviewModalPost] = useState(null);
+  const [publishingHistory, setPublishingHistory] = useState([]);
+  const [retryingKey, setRetryingKey] = useState(null);
+
+  const loadPublishingHistory = async () => {
+    const res = await backendApi.getPublishedPosts(50);
+    setPublishingHistory(res.posts || []);
+  };
 
   const loadPosts = async () => {
     const list = storageService.getSavedPosts();
@@ -59,7 +71,24 @@ export default function MyPosts({
 
   useEffect(() => {
     loadPosts();
+    loadPublishingHistory();
   }, [refreshTrigger]);
+
+  const handleRetryPlatform = async (postId, platform) => {
+    setRetryingKey(`${postId}:${platform}`);
+    try {
+      await backendApi.retryPostPlatform(postId, platform);
+      await loadPublishingHistory();
+      onShowToast?.({
+        type: 'success',
+        message: `Retried ${platform === 'google_business_profile' ? 'Google Business Profile' : 'LinkedIn'}`
+      });
+    } catch (err) {
+      onShowToast?.({ type: 'error', message: err.message || 'Retry failed.' });
+    } finally {
+      setRetryingKey(null);
+    }
+  };
 
   const handleDelete = async (id) => {
     if (window.confirm('Delete this saved post?')) {
@@ -182,6 +211,114 @@ export default function MyPosts({
               onShowToast={onShowToast}
             />
           ))}
+        </div>
+      )}
+
+      {/* Multi-Platform Publishing History */}
+      {publishingHistory.length > 0 && (
+        <div className="bg-white rounded-2xl border border-slate-200/80 shadow-card p-6 space-y-4">
+          <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+            <div className="flex items-center gap-2">
+              <Send className="w-5 h-5 text-indigo-600" />
+              <h3 className="text-base font-display font-bold text-slate-900">
+                Multi-Platform Publishing History
+              </h3>
+              <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200">
+                {publishingHistory.length} Dispatches
+              </span>
+            </div>
+          </div>
+
+          <div className="space-y-3">
+            {publishingHistory.map((item) => (
+              <div
+                key={item.post_id}
+                className="p-4 rounded-xl border border-slate-200 bg-slate-50/50 space-y-2.5"
+              >
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div>
+                    <h4 className="text-sm font-bold text-slate-900">
+                      {item.title || item.content?.slice(0, 80)}
+                    </h4>
+                    <span className="text-[11px] text-slate-500">
+                      {item.scheduled_at
+                        ? `Scheduled: ${new Date(item.scheduled_at).toLocaleString()} (${item.timezone})`
+                        : `Created: ${new Date(item.created_at).toLocaleString()}`}
+                    </span>
+                  </div>
+                  <span className="text-[10px] font-bold px-2.5 py-1 rounded-full uppercase tracking-wider bg-white border border-slate-200 text-slate-700 self-start sm:self-auto">
+                    {item.overall_status?.replace(/_/g, ' ')}
+                  </span>
+                </div>
+
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs border-collapse">
+                    <thead>
+                      <tr className="border-b border-slate-200 text-[11px] text-slate-500 uppercase">
+                        <th className="py-1.5 pr-4">Platform</th>
+                        <th className="py-1.5 pr-4">Status</th>
+                        <th className="py-1.5 pr-4">Details / Error</th>
+                        <th className="py-1.5 text-right">Action</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {(item.platforms || []).map((plat) => {
+                        const ps = item.platform_statuses?.[plat] || {};
+                        const label = plat === 'google_business_profile' ? 'Google Business Profile' : 'LinkedIn';
+                        const isOk = ps.status === 'published';
+                        const isFailed = ps.status === 'failed';
+                        return (
+                          <tr key={plat} className="border-b border-slate-100 last:border-0">
+                            <td className="py-2 pr-4 font-semibold text-slate-800">{label}</td>
+                            <td className="py-2 pr-4">
+                              <span
+                                className={`inline-flex items-center gap-1 text-[11px] font-bold ${
+                                  isOk ? 'text-emerald-700' : isFailed ? 'text-rose-700' : 'text-amber-700'
+                                }`}
+                              >
+                                {isOk ? (
+                                  <CheckCircle2 className="w-3.5 h-3.5" />
+                                ) : isFailed ? (
+                                  <AlertCircle className="w-3.5 h-3.5" />
+                                ) : (
+                                  <Clock className="w-3.5 h-3.5" />
+                                )}
+                                <span className="capitalize">{ps.status || 'pending'}</span>
+                              </span>
+                            </td>
+                            <td className="py-2 pr-4 text-[11px] text-slate-600 max-w-md">
+                              {ps.error_message ? (
+                                <span className="text-rose-600">{ps.error_message}</span>
+                              ) : ps.published_at ? (
+                                <span>Published {new Date(ps.published_at).toLocaleString()}</span>
+                              ) : (
+                                <span>—</span>
+                              )}
+                            </td>
+                            <td className="py-2 text-right">
+                              {isFailed && (
+                                <button
+                                  type="button"
+                                  disabled={retryingKey === `${item.post_id}:${plat}`}
+                                  onClick={() => handleRetryPlatform(item.post_id, plat)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-[11px] font-semibold"
+                                >
+                                  <RefreshCw
+                                    className={`w-3 h-3 ${retryingKey === `${item.post_id}:${plat}` ? 'animate-spin' : ''}`}
+                                  />
+                                  <span>Retry {plat === 'google_business_profile' ? 'Google' : 'LinkedIn'}</span>
+                                </button>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            ))}
+          </div>
         </div>
       )}
 

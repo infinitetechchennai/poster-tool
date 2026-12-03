@@ -42,6 +42,18 @@ export default defineConfig({
         target: 'http://127.0.0.1:8000',
         changeOrigin: true
       },
+      '/api/google': {
+        target: 'http://127.0.0.1:8000',
+        changeOrigin: true
+      },
+      '/api/publishing': {
+        target: 'http://127.0.0.1:8000',
+        changeOrigin: true
+      },
+      '/api/upload-image': {
+        target: 'http://127.0.0.1:8000',
+        changeOrigin: true
+      },
       '/api/pollinations': {
         target: 'https://image.pollinations.ai',
         changeOrigin: true,

@@ -26,6 +26,8 @@ import {
   Info
 } from 'lucide-react';
 import { storageService } from '../services/storageService';
+import { backendApi } from '../services/backendApi';
+import GoogleBusinessConnectionCard from '../components/GoogleBusinessConnectionCard';
 
 // Default supported social media platforms
 const INITIAL_PLATFORMS = [
@@ -179,6 +181,32 @@ export default function AutoPosting({ brand, onShowToast }) {
 
   // Active view tab in this page: 'channels' | 'schedule' | 'queue'
   const [subTab, setSubTab] = useState('channels');
+  const [realQueuePosts, setRealQueuePosts] = useState([]);
+  const [retryingKey, setRetryingKey] = useState(null);
+
+  const loadPublishingQueue = async () => {
+    const res = await backendApi.getPublishedPosts(30);
+    setRealQueuePosts(res.posts || []);
+  };
+
+  useEffect(() => {
+    if (subTab === 'queue') {
+      loadPublishingQueue();
+    }
+  }, [subTab]);
+
+  const handleRetryQueuePlatform = async (postId, platform) => {
+    setRetryingKey(`${postId}:${platform}`);
+    try {
+      await backendApi.retryPostPlatform(postId, platform);
+      await loadPublishingQueue();
+      onShowToast?.({ type: 'success', message: `Retried ${platform === 'google_business_profile' ? 'Google Business Profile' : 'LinkedIn'}` });
+    } catch (err) {
+      onShowToast?.({ type: 'error', message: err.message || 'Retry failed.' });
+    } finally {
+      setRetryingKey(null);
+    }
+  };
 
   // Save changes to localStorage
   useEffect(() => {
@@ -409,6 +437,9 @@ export default function AutoPosting({ brand, onShowToast }) {
               </button>
             </div>
           </div>
+
+          {/* Official Google Business Profile OAuth & Location Integration */}
+          <GoogleBusinessConnectionCard onShowToast={onShowToast} />
 
           {/* Social Platforms Grid */}
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
@@ -728,6 +759,56 @@ export default function AutoPosting({ brand, onShowToast }) {
               </span>
             </div>
           </div>
+
+          {/* Live Multi-Platform Queue (LinkedIn + Google Business Profile) */}
+          {realQueuePosts.length > 0 && (
+            <div className="space-y-3 pb-3 border-b border-slate-100">
+              {realQueuePosts.map((item) => (
+                <div
+                  key={item.post_id}
+                  className="p-4 rounded-xl border border-slate-200 bg-white flex flex-col gap-2"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-mono text-slate-600 flex items-center gap-1">
+                      <Clock className="w-3.5 h-3.5 text-indigo-600" />
+                      <span>{item.scheduled_at ? new Date(item.scheduled_at).toLocaleString() : 'Immediate / Draft'}</span>
+                    </span>
+                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full uppercase bg-slate-100 text-slate-700 border border-slate-200">
+                      {item.overall_status?.replace(/_/g, ' ')}
+                    </span>
+                  </div>
+                  <h4 className="text-sm font-bold text-slate-900">{item.title || item.content?.slice(0, 80)}</h4>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {(item.platforms || []).map((plat) => {
+                      const ps = item.platform_statuses?.[plat] || {};
+                      const label = plat === 'google_business_profile' ? 'Google Business Profile' : 'LinkedIn';
+                      return (
+                        <div key={plat} className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-50 border border-slate-200 text-[11px]">
+                          <span className="font-semibold text-slate-800">{label}:</span>
+                          <span className={
+                            ps.status === 'published' ? 'text-emerald-700 font-bold' :
+                            ps.status === 'failed' ? 'text-rose-700 font-bold' : 'text-amber-700 font-bold'
+                          }>
+                            {ps.status || 'pending'}
+                          </span>
+                          {ps.status === 'failed' && (
+                            <button
+                              type="button"
+                              disabled={retryingKey === `${item.post_id}:${plat}`}
+                              onClick={() => handleRetryQueuePlatform(item.post_id, plat)}
+                              className="ml-1 px-2 py-0.5 rounded bg-rose-600 text-white text-[10px] font-semibold hover:bg-rose-500"
+                            >
+                              Retry
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
 
           {/* Queue Items */}
           <div className="space-y-3">
