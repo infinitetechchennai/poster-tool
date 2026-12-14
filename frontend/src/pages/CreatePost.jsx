@@ -124,10 +124,110 @@ export default function CreatePost({
   const [iconType, setIconType] = useState('auto');
   const [isSaved, setIsSaved] = useState(false);
 
-  // Active Post content state
+  // Active Post content state + strictly isolated per-template state store (keyed by templateId)
   const [post, setPost] = useState(() => initialPostToEdit || DEFAULT_UNIVERSAL_CONTENT);
   const canvasRef = useRef(null);
   const generationReqIdRef = useRef(0);
+
+  const buildInitialTemplateStates = (brandCfg = brand, editPost = initialPostToEdit) => {
+    const defaultEmail = brandCfg?.hrEmail || 'hr@infinitetechai.com';
+    const hiringTopic = 'Hiring AI/ML Engineer';
+    const verifiedHiring = extractVerifiedHiringFacts(hiringTopic, {
+      brand: brandCfg,
+      hr_email: defaultEmail,
+      apply_heading: 'HOW TO APPLY',
+      apply_prompt: 'Interested candidates can share their updated CV/resume with us.',
+      apply_subject_note: `Send your CV to ${defaultEmail} to apply.`
+    });
+    const hiringPhoto = selectTopicPhoto({ topic: hiringTopic, category: 'hiring', post: verifiedHiring });
+
+    const festSmart = generateSmartCategoryContent('Warm Festive Greetings', 'festival', brandCfg);
+
+    const states = {
+      'signature-orange-1080': {
+        topic: 'AI Development Services',
+        category: 'services',
+        colorPaletteId: 'brand',
+        post: { ...DEFAULT_UNIVERSAL_CONTENT, styleId: 'signature-orange-1080', category: 'services', topic: 'AI Development Services' }
+      },
+      'services-fixed-1080': {
+        topic: 'AI Development Services',
+        category: 'services',
+        colorPaletteId: 'brand',
+        post: {
+          ...DEFAULT_UNIVERSAL_CONTENT,
+          styleId: 'services-fixed-1080',
+          category: 'services',
+          topic: 'AI Development Services',
+          imageUrl: resolveServiceIllustrationUrl({ ...DEFAULT_UNIVERSAL_CONTENT, imageUrl: '' }, 'AI Development Services')
+        }
+      },
+      'hiring-master-1080': {
+        topic: hiringTopic,
+        category: 'hiring',
+        colorPaletteId: 'brand',
+        post: {
+          ...verifiedHiring,
+          topic: hiringTopic,
+          category: 'hiring',
+          styleId: 'hiring-master-1080',
+          formatId: 'instagram-square',
+          imageUrl: hiringPhoto.url || '/images_ai/AI_ML/pexels-pavel-danilyuk-8439099.jpg',
+          localFolder: hiringPhoto.folder || null,
+          localImageIndex: hiringPhoto.index ?? 0,
+          localTotalImages: hiringPhoto.total ?? 0,
+          photoMatchStatus: hiringPhoto.matched ? 'matched' : 'unmatched',
+          imageX: 0,
+          imageY: 0,
+          imageScale: 1
+        }
+      },
+      'festival-universal-1080': {
+        topic: 'Warm Festive Greetings',
+        category: 'festival',
+        colorPaletteId: 'brand',
+        post: {
+          ...festSmart,
+          topic: 'Warm Festive Greetings',
+          category: 'festival',
+          styleId: 'festival-universal-1080',
+          formatId: 'instagram-square',
+          imageUrl: null,
+          photoMatchStatus: 'unmatched',
+          imageX: 0,
+          imageY: 0,
+          imageScale: 1
+        }
+      }
+    };
+
+    if (editPost && editPost.styleId && states[editPost.styleId]) {
+      states[editPost.styleId] = {
+        topic: editPost.topic || editPost.headline || states[editPost.styleId].topic,
+        category: editPost.category || states[editPost.styleId].category,
+        colorPaletteId: editPost.colorPaletteId || 'brand',
+        post: editPost
+      };
+    }
+    return states;
+  };
+
+  const templateStatesRef = useRef(null);
+  if (!templateStatesRef.current) {
+    templateStatesRef.current = buildInitialTemplateStates(brand, initialPostToEdit);
+  }
+
+  // Keep only the active template's slot synchronized with current edits
+  useEffect(() => {
+    if (templateStatesRef.current && styleId && post) {
+      templateStatesRef.current[styleId] = {
+        topic,
+        category: selectedCategory,
+        colorPaletteId,
+        post
+      };
+    }
+  }, [styleId, post, topic, selectedCategory, colorPaletteId]);
 
   const stripHiringFields = (obj = {}) => {
     const cleaned = { ...obj };
@@ -142,227 +242,75 @@ export default function CreatePost({
     return cleaned;
   };
 
-  // Category change handler with automatic template realignment and smart category content sync
+  // Category change handler: saves current template state and switches cleanly to target template's isolated state
   const handleCategoryChange = (newCatId) => {
-    setSelectionMode('manual');
+    if (templateStatesRef.current && styleId && post) {
+      templateStatesRef.current[styleId] = {
+        topic,
+        category: selectedCategory,
+        colorPaletteId,
+        post
+      };
+    }
+    setSelectionMode('auto');
     setSelectedCategory(newCatId);
     const catObj = getCategoryById(newCatId);
-    const currentStyle = newCatId === 'hiring'
+    const targetStyle = newCatId === 'hiring'
       ? 'hiring-master-1080'
-      : ((styleId === 'signature-orange-1080' || styleId === 'services-fixed-1080') ? styleId : 'signature-orange-1080');
-    setStyleId(currentStyle);
-    setFormatId('instagram-square');
-    const nextTopic = (catObj?.sampleTopics && catObj.sampleTopics.length > 0)
-      ? catObj.sampleTopics[0]
-      : (newCatId === 'hiring' ? 'Hiring AI/ML Engineer' : 'AI Development Services');
-    if (catObj?.sampleTopics && catObj.sampleTopics.length > 0) {
-      setTopic(nextTopic);
-    }
+      : (newCatId === 'festival'
+        ? 'festival-universal-1080'
+        : ((styleId === 'signature-orange-1080' || styleId === 'services-fixed-1080') ? styleId : 'signature-orange-1080'));
 
-    if (newCatId === 'hiring') {
-      const sampleBrief = nextTopic;
-      const defaultEmail = brand?.hrEmail || 'hr@infinitetechai.com';
-      const verified = extractVerifiedHiringFacts(sampleBrief, {
-        brand,
-        hr_email: post?.hr_email ?? defaultEmail,
-        apply_heading: post?.apply_heading ?? 'HOW TO APPLY',
-        apply_prompt: post?.apply_prompt ?? 'Interested candidates can share their updated CV/resume with us.',
-        apply_subject_note: post?.apply_subject_note ?? `Send your CV to ${post?.hr_email ?? defaultEmail} to apply.`
-      });
-      const hasUploaded = Boolean(post?.uploadedImage && isValidRealPhotoUrl(post.uploadedImage));
-      const photoMatch = hasUploaded
-        ? { matched: true, url: post.uploadedImage, folder: post.localFolder || null, index: post.localImageIndex ?? 0, total: post.localTotalImages ?? 0 }
-        : selectTopicPhoto({
-            topic: sampleBrief,
-            category: 'hiring',
-            post: verified,
-            previousImageUrl: isValidRealPhotoUrl(post?.imageUrl) ? post.imageUrl : null
-          });
-      setPost({
-        ...(post || DEFAULT_UNIVERSAL_CONTENT),
-        ...verified,
-        category: 'hiring',
-        styleId: 'hiring-master-1080',
-        formatId: 'instagram-square',
-        uploadedImage: hasUploaded ? post.uploadedImage : null,
-        imageUrl: photoMatch.url || (post?.imageUrl || null),
-        localFolder: photoMatch.folder || null,
-        localImageIndex: photoMatch.index ?? 0,
-        localTotalImages: photoMatch.total ?? 0,
-        photoMatchStatus: hasUploaded ? 'uploaded' : (photoMatch.matched ? 'matched' : 'unmatched'),
-        imageX: hasUploaded ? (post?.imageX ?? 0) : 0,
-        imageY: hasUploaded ? (post?.imageY ?? 0) : 0,
-        imageScale: hasUploaded ? (post?.imageScale ?? 1) : 1
-      });
-    } else if (post) {
-      const wasHiring = post.category === 'hiring' || post.styleId === 'hiring-master-1080' || Boolean(post.role || post.job_title);
-      const baseClean = stripHiringFields(post);
-      if (wasHiring) {
-        baseClean.headline = nextTopic;
-        baseClean.topic = nextTopic;
-        baseClean.description = '';
-        baseClean.deliverables = [];
-        baseClean.points = [];
-        baseClean.keyPoints = [];
-        baseClean.cta = '';
-      }
-      const adapted = adaptContentToTemplate(baseClean, currentStyle, brand, selectedKeywordObj, newCatId);
-      const cleanedAdapted = stripHiringFields(adapted);
-      const hasUploaded = Boolean(post?.uploadedImage && isValidRealPhotoUrl(post.uploadedImage));
-      let nextImageUrl = hasUploaded ? post.uploadedImage : cleanedAdapted.imageUrl;
-      if (!hasUploaded && currentStyle === 'signature-orange-1080') {
-        const match = selectTopicPhoto({
-          topic: nextTopic,
-          category: newCatId,
-          post: cleanedAdapted,
-          previousImageUrl: isValidRealPhotoUrl(cleanedAdapted.imageUrl) ? cleanedAdapted.imageUrl : null
-        });
-        nextImageUrl = match.url || '/images_ai/AI_ML/pexels-pavel-danilyuk-8439099.jpg';
-      } else if (!hasUploaded && currentStyle === 'services-fixed-1080') {
-        nextImageUrl = resolveServiceIllustrationUrl({ ...cleanedAdapted, imageUrl: '' }, cleanedAdapted.topic || cleanedAdapted.headline);
-      }
-      setPost({
-        ...cleanedAdapted,
-        category: newCatId,
-        styleId: currentStyle,
-        formatId: 'instagram-square',
-        uploadedImage: hasUploaded ? post.uploadedImage : null,
-        imageUrl: nextImageUrl,
-        photoMatchStatus: hasUploaded ? 'uploaded' : cleanedAdapted.photoMatchStatus
-      });
-    } else {
-      const activeHeadline = topic.trim() || nextTopic;
-      setPost({
-        ...DEFAULT_UNIVERSAL_CONTENT,
-        category: newCatId,
-        headline: activeHeadline,
-        styleId: currentStyle,
-        formatId: 'instagram-square'
-      });
-    }
+    const saved = templateStatesRef.current?.[targetStyle] || buildInitialTemplateStates(brand)[targetStyle];
+    const activeFmt = formatId || 'instagram-square';
+    setStyleId(targetStyle);
+    setColorPaletteId(saved.colorPaletteId || 'brand');
+    setTopic(saved.topic || (catObj?.sampleTopics?.[0] || ''));
+    setPost({
+      ...saved.post,
+      category: newCatId,
+      styleId: targetStyle,
+      formatId: activeFmt
+    });
 
     onShowToast?.({ type: 'info', message: `Switched to ${catObj?.label || 'Services'} layout.` });
   };
 
-  // Template style selector (supports all 3 verified master templates without stale cross-category leakage)
+  // Template style selector: strictly isolates each of the 4 templates with zero cross-template bleed
   const handleSelectStyle = (newStyleId) => {
-    setSelectionMode('manual');
-    const validStyle = ['signature-orange-1080', 'services-fixed-1080', 'hiring-master-1080'].includes(newStyleId)
-      ? newStyleId
-      : (selectedCategory === 'hiring' ? 'hiring-master-1080' : 'signature-orange-1080');
-    setStyleId(validStyle);
-    setFormatId('instagram-square');
-    setIsSaved(false);
-    const targetCategory = validStyle === 'hiring-master-1080' ? 'hiring' : 'services';
-    if (selectedCategory !== targetCategory) {
-      setSelectedCategory(targetCategory);
-    }
-    setPost(prev => {
-      if (!prev) return prev;
-      if (validStyle === 'hiring-master-1080') {
-        const briefText = prev.role || prev.topic || prev.headline || 'Hiring AI/ML Engineer';
-        const isStillServicesDefault = /ai development services/i.test(briefText);
-        const targetBrief = isStillServicesDefault ? 'Hiring AI/ML Engineer' : briefText;
-        const defaultEmail = brand?.hrEmail || 'hr@infinitetechai.com';
-        const verified = extractVerifiedHiringFacts(targetBrief, {
-          ...(prev.category === 'hiring' ? prev : {}),
-          brand,
-          hr_email: prev?.hr_email ?? defaultEmail,
-          apply_heading: prev?.apply_heading ?? 'HOW TO APPLY',
-          apply_prompt: prev?.apply_prompt ?? 'Interested candidates can share their updated CV/resume with us.',
-          apply_subject_note: prev?.apply_subject_note ?? `Send your CV to ${prev?.hr_email ?? defaultEmail} to apply.`
-        });
-        if (prev.uploadedImage) {
-          return { ...prev, ...verified, category: 'hiring', styleId: 'hiring-master-1080' };
-        }
-        const match = selectTopicPhoto({
-          topic: targetBrief,
-          category: 'hiring',
-          post: verified,
-          previousImageUrl: isValidRealPhotoUrl(prev.imageUrl) ? prev.imageUrl : null
-        });
-        return {
-          ...prev,
-          ...verified,
-          category: 'hiring',
-          styleId: 'hiring-master-1080',
-          imageUrl: match.url || prev.imageUrl,
-          localFolder: match.folder || prev.localFolder || null,
-          localImageIndex: match.matched ? match.index : (prev.localImageIndex ?? 0),
-          localTotalImages: match.matched ? match.total : (prev.localTotalImages ?? 0),
-          photoMatchStatus: match.matched ? 'matched' : 'unmatched',
-          imageX: 0,
-          imageY: 0,
-          imageScale: 1
-        };
-      }
-
-      // Switching to a Services / Marketing template (signature-orange-1080 or services-fixed-1080)
-      const wasHiring = prev.category === 'hiring' || prev.styleId === 'hiring-master-1080' || Boolean(prev.role || prev.job_title);
-      const baseClean = stripHiringFields(prev);
-      let nextServicesState = baseClean;
-      if (wasHiring) {
-        const svcTopic = 'AI Development Services';
-        setTopic(svcTopic);
-        baseClean.headline = svcTopic;
-        baseClean.topic = svcTopic;
-        baseClean.description = '';
-        baseClean.deliverables = [];
-        baseClean.points = [];
-        baseClean.keyPoints = [];
-        baseClean.cta = '';
-        nextServicesState = stripHiringFields(adaptContentToTemplate(baseClean, validStyle, brand, selectedKeywordObj, 'services'));
-      } else {
-        const rawCta = String(baseClean.cta || '').trim();
-        if (/\b(apply\s*now|send\s*(?:your\s*)?(?:cv|resume))\b/i.test(rawCta)) {
-          nextServicesState.cta = 'GET A FREE QUOTE';
-        }
-      }
-
-      if (prev.uploadedImage) {
-        return {
-          ...nextServicesState,
-          category: 'services',
-          styleId: validStyle
-        };
-      }
-
-      if (validStyle === 'signature-orange-1080') {
-        const match = selectTopicPhoto({
-          topic: nextServicesState.topic || nextServicesState.headline || 'AI Development Services',
-          category: 'services',
-          post: nextServicesState,
-          previousImageUrl: isValidRealPhotoUrl(nextServicesState.imageUrl) ? nextServicesState.imageUrl : null
-        });
-        const resolvedPhoto = match.url || '/images_ai/AI_ML/pexels-pavel-danilyuk-8439099.jpg';
-        return {
-          ...nextServicesState,
-          category: 'services',
-          styleId: validStyle,
-          imageUrl: resolvedPhoto,
-          localFolder: match.folder || nextServicesState.localFolder || null,
-          localImageIndex: match.matched ? match.index : (nextServicesState.localImageIndex ?? 0),
-          localTotalImages: match.matched ? match.total : (nextServicesState.localTotalImages ?? 0),
-          photoMatchStatus: match.matched ? 'matched' : 'unmatched',
-          imageX: match.matched ? 0 : (nextServicesState.imageX ?? 0),
-          imageY: match.matched ? 0 : (nextServicesState.imageY ?? 0),
-          imageScale: match.matched ? 1 : (nextServicesState.imageScale ?? 1)
-        };
-      }
-
-      const nextImg = resolveServiceIllustrationUrl({ ...nextServicesState, imageUrl: '' }, nextServicesState.topic || nextServicesState.headline);
-      return {
-        ...nextServicesState,
-        category: 'services',
-        styleId: validStyle,
-        imageUrl: nextImg
+    if (templateStatesRef.current && styleId && post) {
+      templateStatesRef.current[styleId] = {
+        topic,
+        category: selectedCategory,
+        colorPaletteId,
+        post
       };
+    }
+    const validStyle = VALID_TEMPLATE_IDS.has(newStyleId)
+      ? newStyleId
+      : (selectedCategory === 'hiring' ? 'hiring-master-1080' : (selectedCategory === 'festival' ? 'festival-universal-1080' : 'signature-orange-1080'));
+
+    const saved = templateStatesRef.current?.[validStyle] || buildInitialTemplateStates(brand)[validStyle];
+    const activeFmt = formatId || 'instagram-square';
+    setSelectionMode('auto');
+    setStyleId(validStyle);
+    setIsSaved(false);
+    setSelectedCategory(saved.category);
+    setColorPaletteId(saved.colorPaletteId || 'brand');
+    setTopic(saved.topic);
+    setPost({
+      ...saved.post,
+      styleId: validStyle,
+      formatId: activeFmt
     });
+
     const styleName = validStyle === 'hiring-master-1080'
       ? 'Hiring & Jobs — Master (Instagram Square)'
-      : (validStyle === 'signature-orange-1080'
+      : (validStyle === 'festival-universal-1080'
+        ? 'Universal Festival Greeting (Instagram Square)'
+        : (validStyle === 'signature-orange-1080'
           ? 'Signature Marketing (Instagram Square)'
-          : 'Services — Fixed Master (Instagram Square)');
+          : 'Services — Fixed Master (Instagram Square)'));
     onShowToast?.({ type: 'info', message: `Active template: ${styleName} (1080 × 1080 px)` });
   };
 
@@ -380,13 +328,12 @@ export default function CreatePost({
     }
   }, [initialPostToEdit]);
 
-  // Keep brand defaults in sync if changed, respecting current category
+  // Keep brand defaults in sync if changed, respecting current category and format
   useEffect(() => {
     if (!initialPostToEdit) {
       if (selectedCategory === 'hiring') {
         setStyleId('hiring-master-1080');
       }
-      setFormatId('instagram-square');
     }
   }, [brand, selectedCategory]);
 
@@ -419,29 +366,35 @@ export default function CreatePost({
       return;
     }
     const currentReqId = ++generationReqIdRef.current;
+    setClarificationState(null);
     setIsGenerating(true);
     setIsSaved(false);
 
-    // 1. Authoritative Category & Selection Mode Resolution (Phase 8.5)
-    let activeCategory = selectionMode === 'manual' ? (selectedCategory || 'knowledge') : (selectedCategory || 'knowledge');
+    // 1. Authoritative Intent-to-Template Auto-Routing
+    // Always classify the submitted topic against all 4 templates so e.g. "happy pongal" routes ONLY to festival-universal-1080
+    // without touching the other 3 templates' states.
+    const detectedFromTopic = detectCategoryFromTopic(inputTopic);
+    let activeCategory = detectedFromTopic || selectedCategory || 'services';
     let activeStyleId = activeCategory === 'hiring'
       ? 'hiring-master-1080'
-      : ((styleId === 'signature-orange-1080' || styleId === 'services-fixed-1080') ? styleId : 'signature-orange-1080');
+      : (activeCategory === 'festival'
+        ? 'festival-universal-1080'
+        : ((styleId === 'signature-orange-1080' || styleId === 'services-fixed-1080') ? styleId : 'signature-orange-1080'));
 
     try {
       let generated = null;
 
-      // 1. Primary path: Groq AI
+      // 1. Primary path: Groq AI (auto-classifies topic across all 4 templates)
       if (groqService.getApiKey()) {
         const isLikelyHeadline = inputTopic.trim().split(/\s+/).length >= 4;
         const groqRes = await groqService.generatePostAndImagePrompt(
           inputTopic,
           brand,
           isLikelyHeadline,
-          selectionMode === 'manual' ? activeCategory : null,
+          null,
           {},
-          selectionMode,
-          selectionMode === 'manual' ? activeStyleId : null
+          'auto',
+          null
         );
         if (!groqRes.success) {
           console.warn('Groq generation error, falling back to template engine:', groqRes.error);
@@ -480,7 +433,9 @@ export default function CreatePost({
                 ? 'hiring-master-1080'
                 : (llmTpl === 'hiring-master-1080' ? 'signature-orange-1080' : llmTpl);
             } else {
-              activeStyleId = activeCategory === 'hiring' ? 'hiring-master-1080' : 'signature-orange-1080';
+              activeStyleId = activeCategory === 'hiring'
+                ? 'hiring-master-1080'
+                : (activeCategory === 'festival' ? 'festival-universal-1080' : 'signature-orange-1080');
             }
             setStyleId(activeStyleId);
           }
@@ -544,11 +499,9 @@ export default function CreatePost({
           variationIndex,
           activeStyleId
         );
-        generated = {
-          ...smartCat,
-          ...fallbackGen,
-          category: activeCategory
-        };
+        generated = activeCategory === 'festival'
+          ? { ...fallbackGen, ...smartCat, category: 'festival' }
+          : { ...smartCat, ...fallbackGen, category: activeCategory };
       }
 
       // Preserve user-uploaded photo across generations; otherwise defer to subject-aware photo selection below
@@ -594,10 +547,12 @@ export default function CreatePost({
         return;
       }
 
-      // Universal template property enforcement for Services & Hiring master templates
+      // Universal template property enforcement for Hiring, Festival & Services master templates
       const activeStyle = activeCategory === 'hiring'
         ? 'hiring-master-1080'
-        : ((activeStyleId === 'signature-orange-1080' || activeStyleId === 'services-fixed-1080') ? activeStyleId : 'signature-orange-1080');
+        : (activeCategory === 'festival'
+          ? 'festival-universal-1080'
+          : ((VALID_TEMPLATE_IDS.has(activeStyleId) && activeStyleId !== 'hiring-master-1080' && activeStyleId !== 'festival-universal-1080') ? activeStyleId : 'signature-orange-1080'));
 
       // Phase 8: Strict factual hiring verification (never fabricate skills, salary, location, or experience)
       if (activeStyle === 'hiring-master-1080') {
@@ -619,14 +574,21 @@ export default function CreatePost({
       if (!generated.supportingHeading) {
         generated.supportingHeading = deriveDynamicSectionHeading(inputTopic, generated.headline);
       }
-      // Never allow hiring-only CTAs on Services & Solutions unless explicitly requested in the brief
-      const userRequestedHiringCta = /\b(apply\s*now|send\s*(?:your\s*)?(?:cv|resume))\b/i.test(inputTopic);
-      if (activeStyle !== 'hiring-master-1080' && !userRequestedHiringCta && /\b(apply\s*now|send\s*(?:your\s*)?(?:cv|resume)|join\s*our\s*team)\b/i.test(String(generated.cta || ''))) {
-        generated.cta = '';
-      }
-      // Preserve contextual Groq CTA; derive topic-aware dynamic CTA if empty
-      if (!generated.cta || !String(generated.cta).trim()) {
-        if (activeStyle === 'hiring-master-1080' || /\b(recruit|hiring|hire|talent|job|career)\b/.test(topLow)) generated.cta = 'APPLY NOW';
+      // Never allow hiring or sales CTAs on Festival posters
+      if (activeStyle === 'festival-universal-1080' || activeCategory === 'festival') {
+        const rawFestCta = String(generated.cta || '').trim();
+        if (!rawFestCta || /\b(quote|demo|schedule|book\s+a\s+call|buy\s+now|pricing|consult|hire|apply\s+now|services|project)\b/i.test(rawFestCta)) {
+          generated.cta = 'Celebrate With Us';
+        }
+      } else {
+        // Never allow hiring-only CTAs on Services & Solutions unless explicitly requested in the brief
+        const userRequestedHiringCta = /\b(apply\s*now|send\s*(?:your\s*)?(?:cv|resume))\b/i.test(inputTopic);
+        if (activeStyle !== 'hiring-master-1080' && !userRequestedHiringCta && /\b(apply\s*now|send\s*(?:your\s*)?(?:cv|resume)|join\s*our\s*team)\b/i.test(String(generated.cta || ''))) {
+          generated.cta = '';
+        }
+        // Preserve contextual Groq CTA; derive topic-aware dynamic CTA if empty
+        if (!generated.cta || !String(generated.cta).trim()) {
+          if (activeStyle === 'hiring-master-1080' || /\b(recruit|hiring|hire|talent|job|career)\b/.test(topLow)) generated.cta = 'APPLY NOW';
         else if (/\b(education|training|course|campus|academy|bootcamp)\b/.test(topLow)) generated.cta = 'Enroll Today';
         else if (/\b(e-?commerce|store|shop|shopify)\b/.test(topLow)) generated.cta = 'Build Your Store';
         else if (/\b(photography|photo|studio|shoot)\b/.test(topLow)) generated.cta = 'Book a Session';
@@ -640,6 +602,7 @@ export default function CreatePost({
         else if (/\b(cyber|security)\b/.test(topLow)) generated.cta = 'Get a Free Consultation';
         else if (/\b(ai|machine learning|automation|neural)\b/.test(topLow)) generated.cta = 'Explore AI Solutions';
         else generated.cta = 'Contact Us';
+        }
       }
       // Never inject hardcoded generic descriptions; fall back to Groq tagline only if description missing
       if (!generated.description || !String(generated.description).trim()) {
@@ -652,10 +615,26 @@ export default function CreatePost({
       delete generated.phone;
       delete generated.website;
 
-      if (activeCategory === 'festival') {
-        generated.points = [];
+      if (activeStyle === 'festival-universal-1080' || activeCategory === 'festival') {
+        const rawFestPts = (Array.isArray(generated.keyPoints) && generated.keyPoints.length > 0)
+          ? generated.keyPoints
+          : ((Array.isArray(generated.points) && generated.points.length > 0)
+            ? generated.points
+            : (Array.isArray(generated.poster_content?.key_points) && generated.poster_content.key_points.length > 0
+              ? generated.poster_content.key_points
+              : (Array.isArray(generated.poster_content?.badges) ? generated.poster_content.badges : [])));
+        const festPts = rawFestPts
+          .map(p => (typeof p === 'object' && p !== null ? (p.title || p.desc || String(p)) : String(p || '')).replace(/^[\s•\-*✓✔→]+/, '').replace(/\s+/g, ' ').trim())
+          .filter(p => p && !/\b(ai\s+development|ai\s+systems?|custom\s+ai|automation|chatbots?|software\s+development|our\s+capabilities|free\s+quote|book\s+a\s+demo|consulting)\b/i.test(p))
+          .slice(0, 3);
+        generated.points = festPts;
+        generated.keyPoints = festPts;
         generated.deliverables = [];
-        generated.keyPoints = [];
+        generated.serviceName = null;
+        generated.compatibilityValidation = {
+          valid: true,
+          reason: 'Festival highlights validated against cultural greeting rules'
+        };
       } else if (activeStyle === 'signature-orange-1080') {
         const candidatePts = (Array.isArray(generated.points) && generated.points.length > 0)
           ? generated.points
@@ -693,6 +672,26 @@ export default function CreatePost({
           valid: !sigSection.bullets.some(b => /\b(\w+)\s+\1\b/i.test(b)),
           reason: 'Signature Marketing bullets validated against topic domain and duplicate-word guard'
         };
+      } else if (activeStyle === 'festival-universal-1080' || activeCategory === 'festival') {
+        const rawFestPts = (Array.isArray(generated.keyPoints) && generated.keyPoints.length > 0)
+          ? generated.keyPoints
+          : ((Array.isArray(generated.points) && generated.points.length > 0)
+            ? generated.points
+            : (Array.isArray(generated.poster_content?.key_points) && generated.poster_content.key_points.length > 0
+              ? generated.poster_content.key_points
+              : (Array.isArray(generated.poster_content?.badges) ? generated.poster_content.badges : [])));
+        const festPts = rawFestPts
+          .map(p => (typeof p === 'object' && p !== null ? (p.title || p.desc || String(p)) : String(p || '')).replace(/^[\s•\-*✓✔→]+/, '').replace(/\s+/g, ' ').trim())
+          .filter(p => p && !/\b(ai\s+development|software\s+development|our\s+capabilities|free\s+quote|book\s+a\s+demo|consulting)\b/i.test(p))
+          .slice(0, 3);
+        generated.points = festPts;
+        generated.keyPoints = festPts;
+        generated.deliverables = [];
+        generated.serviceName = null;
+        generated.compatibilityValidation = {
+          valid: true,
+          reason: 'Festival highlights validated against cultural greeting rules'
+        };
       } else if (activeStyle !== 'hiring-master-1080') {
       let activePts = [];
       if (Array.isArray(generated.points) && generated.points.length > 0) {
@@ -725,12 +724,15 @@ export default function CreatePost({
       };
       }
 
-      // Subject-aware photograph selection (topic + category + Groq visual concept/prompt + headline)
-      // Never carry a stale photo from an unrelated previous topic; preserve explicitly uploaded images.
-      const isNewTopic = String(inputTopic || '').trim().toLowerCase() !== String(post?.topic || '').trim().toLowerCase();
-      const safePreviousPhoto = isNewTopic ? null : previousValidPhoto;
-      if (!post?.uploadedImage) {
-        if (activeStyle === 'signature-orange-1080' || activeStyle === 'hiring-master-1080') {
+      // Subject-aware photograph selection (strictly scoped to the target activeStyle template)
+      // Never carry a photo or uploadedImage from a different template!
+      const targetSlot = templateStatesRef.current?.[activeStyle]?.post;
+      const targetUploaded = (targetSlot?.uploadedImage && isValidRealPhotoUrl(targetSlot.uploadedImage)) ? targetSlot.uploadedImage : null;
+      const targetPrevPhoto = (activeStyle === styleId && isValidRealPhotoUrl(targetSlot?.imageUrl)) ? targetSlot.imageUrl : null;
+      const isNewTopic = String(inputTopic || '').trim().toLowerCase() !== String(targetSlot?.topic || '').trim().toLowerCase();
+      const safePreviousPhoto = isNewTopic ? null : targetPrevPhoto;
+      if (!targetUploaded) {
+        if (activeStyle === 'signature-orange-1080' || activeStyle === 'hiring-master-1080' || activeStyle === 'festival-universal-1080') {
           const photoMatch = selectTopicPhoto({
             topic: inputTopic,
             category: generated.detected_category || activeCategory,
@@ -748,26 +750,82 @@ export default function CreatePost({
             generated.imageY = 0;
             generated.imageScale = 1;
           } else {
-            generated.imageUrl = safePreviousPhoto;
-            generated.localFolder = isNewTopic ? null : (post?.localFolder || null);
-            generated.localImageIndex = isNewTopic ? 0 : (post?.localImageIndex ?? 0);
-            generated.localTotalImages = isNewTopic ? 0 : (post?.localTotalImages ?? 0);
-            generated.photoMatchStatus = 'unmatched';
-            generated.imageX = isNewTopic ? 0 : (post?.imageX ?? 0);
-            generated.imageY = isNewTopic ? 0 : (post?.imageY ?? 0);
-            generated.imageScale = isNewTopic ? 1 : (post?.imageScale ?? 1);
+            const isUniversalFestival = activeStyle === 'festival-universal-1080';
+            if (isUniversalFestival) {
+              generated.imageUrl = null;
+              generated.photoMatchStatus = 'unmatched';
+              generated.localFolder = null;
+              generated.localImageIndex = 0;
+              generated.localTotalImages = 0;
+              generated.imageX = 0;
+              generated.imageY = 0;
+              generated.imageScale = 1;
+            } else {
+              generated.imageUrl = safePreviousPhoto || '/images_ai/AI_ML/pexels-pavel-danilyuk-8439099.jpg';
+              generated.localFolder = isNewTopic ? null : (targetSlot?.localFolder || null);
+              generated.localImageIndex = isNewTopic ? 0 : (targetSlot?.localImageIndex ?? 0);
+              generated.localTotalImages = isNewTopic ? 0 : (targetSlot?.localTotalImages ?? 0);
+              generated.photoMatchStatus = 'unmatched';
+              generated.imageX = isNewTopic ? 0 : (targetSlot?.imageX ?? 0);
+              generated.imageY = isNewTopic ? 0 : (targetSlot?.imageY ?? 0);
+              generated.imageScale = isNewTopic ? 1 : (targetSlot?.imageScale ?? 1);
+            }
           }
         } else {
           generated.imageUrl = resolveServiceIllustrationUrl({ ...generated, imageUrl: '' }, inputTopic);
         }
       }
 
-      generated.styleId = activeStyle;
-      generated.formatId = 'instagram-square';
-      setStyleId(activeStyle);
-      setFormatId('instagram-square');
+      // Preserve the previous template's slot untouched if auto-routing switched templates,
+      // and update ONLY the target activeStyle slot.
+      if (templateStatesRef.current && styleId && styleId !== activeStyle && post) {
+        templateStatesRef.current[styleId] = {
+          topic,
+          category: selectedCategory,
+          colorPaletteId,
+          post
+        };
+      }
 
+      generated.topic = inputTopic;
+      generated.styleId = activeStyle;
+      generated.formatId = formatId || 'instagram-square';
       generated.category = activeCategory;
+
+      // Stage 2C: Persist initial v1 generated content to PostgreSQL (/api/v2/contents)
+      try {
+        const v2Payload = backendApi.buildContentV2Payload(generated, {
+          source_mode: 'single',
+          topic: inputTopic,
+          category: activeCategory,
+          template_id: activeStyle,
+          format_id: generated.formatId,
+        });
+        const v2Saved = await backendApi.createContentV2(v2Payload);
+        if (v2Saved?.content_id) {
+          generated.contentId = v2Saved.content_id;
+          generated.currentVersionNumber = v2Saved.current_version_number || 1;
+          generated.currentVersionId = v2Saved.versions?.[0]?.version_id || null;
+          generated.reviewStatus = v2Saved.review_status || 'draft';
+          generated.versions = v2Saved.versions || [];
+          generated.reviews = v2Saved.reviews || [];
+        }
+      } catch (v2Err) {
+        console.warn('PostgreSQL v2 content save fallback (offline/local):', v2Err);
+      }
+
+      if (templateStatesRef.current) {
+        templateStatesRef.current[activeStyle] = {
+          topic: inputTopic,
+          category: activeCategory,
+          colorPaletteId,
+          post: generated
+        };
+      }
+
+      setStyleId(activeStyle);
+      setSelectedCategory(activeCategory);
+      setTopic(inputTopic);
       setPost(generated);
     } catch (err) {
       console.error('Generation error:', err);
@@ -813,9 +871,16 @@ export default function CreatePost({
           } else {
             freshData = stripHiringFields(freshData);
             if (activeCat === 'festival') {
-              freshData.points = [];
+              const rawFestPts = (Array.isArray(freshData.keyPoints) && freshData.keyPoints.length > 0)
+                ? freshData.keyPoints
+                : (Array.isArray(freshData.points) ? freshData.points : []);
+              const cleanFestPts = rawFestPts
+                .filter(p => p && !/\b(ai\s+development|ai\s+systems?|custom\s+ai|automation|chatbots?|software\s+development|our\s+capabilities|free\s+quote|book\s+a\s+demo|consulting)\b/i.test(String(p)))
+                .slice(0, 3);
+              freshData.points = cleanFestPts;
+              freshData.keyPoints = cleanFestPts;
               freshData.deliverables = [];
-              freshData.keyPoints = [];
+              freshData.serviceName = null;
             } else if (styleId === 'signature-orange-1080' && !post?.signaturePointsEdited) {
               const pts = (freshData.deliverables?.length ? freshData.deliverables : (freshData.keyPoints?.length ? freshData.keyPoints : (freshData.points?.length ? freshData.points : [])));
               const sigSection = buildSignatureServiceSection({ ...freshData, points: pts.length >= 4 ? pts : [], category: activeCat, topic: briefInput }, briefInput);
@@ -832,23 +897,69 @@ export default function CreatePost({
               }
             }
           }
-          setPost(prev => ({
-            ...prev,
-            ...freshData,
-            category: activeCat,
-            model_used: groqRes.model_used || groqRes.data.model_used || null,
-            imageUrl: prev?.uploadedImage || prev?.imageUrl || null,
-            uploadedImage: prev?.uploadedImage,
-            cardOpacity: prev?.cardOpacity,
-            cardStyle: prev?.cardStyle,
-            bgOverlayOpacity: prev?.bgOverlayOpacity,
-            showBackgroundImage: prev?.showBackgroundImage,
-            imageX: prev?.imageX,
-            imageY: prev?.imageY,
-            imageScale: prev?.imageScale,
-            logoUrl: prev?.logoUrl,
-            showBrandingBadge: prev?.showBrandingBadge
-          }));
+          setPost(prev => {
+            const cleanPrev = stripHiringFields(prev || {});
+            delete cleanPrev.serviceName;
+            delete cleanPrev.productName;
+            delete cleanPrev.festiveTitle;
+            delete cleanPrev.features;
+            delete cleanPrev.stages;
+            delete cleanPrev.pillars;
+            delete cleanPrev.deliverables;
+            delete cleanPrev.secondaryMessage;
+            return {
+              ...cleanPrev,
+              ...freshData,
+              category: activeCat,
+              model_used: groqRes.model_used || groqRes.data.model_used || null,
+              imageUrl: prev?.uploadedImage || prev?.imageUrl || null,
+              uploadedImage: prev?.uploadedImage,
+              cardOpacity: prev?.cardOpacity,
+              cardStyle: prev?.cardStyle,
+              bgOverlayOpacity: prev?.bgOverlayOpacity,
+              showBackgroundImage: prev?.showBackgroundImage,
+              imageX: prev?.imageX,
+              imageY: prev?.imageY,
+              imageScale: prev?.imageScale,
+              logoUrl: prev?.logoUrl,
+              showBrandingBadge: prev?.showBrandingBadge
+            };
+          });
+          if (post?.contentId) {
+            try {
+              const regeneratedPayload = backendApi.buildContentV2Payload(
+                {
+                  ...freshData,
+                  styleId,
+                  formatId,
+                  model_used: groqRes.model_used || groqRes.data.model_used || null,
+                },
+                {
+                  template_id: styleId,
+                  category: activeCat,
+                  format_id: formatId,
+                }
+              );
+              await backendApi.appendContentVersionV2(post.contentId, {
+                ...regeneratedPayload.initial_version,
+                origin: 'ai_generated',
+                change_summary: 'Regenerated fresh AI content',
+              });
+              const detail = await backendApi.getContentDetailV2(post.contentId);
+              const latestVer = detail?.versions?.find(
+                (v) => v.version_number === detail.current_version_number
+              );
+              setPost(prev => prev ? ({
+                ...prev,
+                currentVersionNumber: detail.current_version_number,
+                currentVersionId: latestVer?.version_id || prev.currentVersionId,
+                versions: detail.versions || prev.versions || [],
+                reviews: detail.reviews || prev.reviews || [],
+              }) : prev);
+            } catch (v2Err) {
+              console.warn('v2 regenerate version persistence skipped (offline fallback):', v2Err);
+            }
+          }
           onShowToast?.({ type: 'success', message: 'Regenerated fresh Groq content!' });
           return;
         }
@@ -886,6 +997,7 @@ export default function CreatePost({
   // Automatically update description, key points, and caption based on a new headline
   const handleSyncDescriptionFromHeadline = async (newHeadline, showToast = true) => {
     if (!newHeadline || !newHeadline.trim()) return;
+    const currentReqId = ++generationReqIdRef.current;
     setIsSaved(false);
     setIsRegenerating(true);
 
@@ -900,6 +1012,7 @@ export default function CreatePost({
       if (groqService.getApiKey()) {
         try {
           const groqRes = await groqService.generatePostAndImagePrompt(newHeadline, brand, true, activeCat);
+          if (currentReqId !== generationReqIdRef.current) return;
           if (!groqRes.success) {
             onShowToast?.({ type: 'error', message: groqRes.error || 'Groq sync failed validation.' });
             return;
@@ -919,6 +1032,7 @@ export default function CreatePost({
             return;
           }
         } catch (err) {
+          if (currentReqId !== generationReqIdRef.current) return;
           onShowToast?.({ type: 'error', message: `Groq sync failed: ${err.message || 'Unknown error'}` });
           return;
         }
@@ -1107,7 +1221,24 @@ export default function CreatePost({
 
       // 2. Persist to PostgreSQL database asynchronously
       try {
-        await backendApi.savePosterToDb(postToSave);
+        if (post.contentId && canvasRef.current) {
+          const v2Poster = await backendApi.savePosterV2({
+            content_id: post.contentId,
+            version_id: post.currentVersionId || null,
+            render_engine: 'canvas_web',
+            output_format: 'png',
+            data_url: dataUrl,
+            dimensions_width: canvasRef.current.width || 1080,
+            dimensions_height: canvasRef.current.height || 1080,
+          });
+          setPost(prev => prev ? ({
+            ...prev,
+            savedPosterId: v2Poster?.poster_id || v2Poster?.id || prev.savedPosterId,
+            output_path: v2Poster?.output_path || prev.output_path,
+          }) : prev);
+        } else {
+          await backendApi.savePosterToDb(postToSave);
+        }
         onShowToast?.({ type: 'success', message: 'Saved to PostgreSQL database & local library!' });
       } catch (dbErr) {
         console.warn('Database save warning:', dbErr);
@@ -1176,6 +1307,8 @@ export default function CreatePost({
         currentImageIndex={post?.localImageIndex ?? 0}
         totalImages={post?.localTotalImages ?? 0}
         onSelectKeyword={handleSelectKeyword}
+        formatId={formatId}
+        onChangeFormat={setFormatId}
       />
       </div>
 

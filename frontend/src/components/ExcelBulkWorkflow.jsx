@@ -16,9 +16,11 @@ import {
 } from 'lucide-react';
 import JSZip from 'jszip';
 import { groqService } from '../services/groqService';
+import { backendApi } from '../services/backendApi';
 import { renderPostToCanvas } from '../services/imageRenderer';
 import { selectTopicPhoto } from '../services/topicPhotoSelector';
 import { resolveServiceIllustrationUrl } from '../services/renderers/servicesFixedRenderer';
+import { resolvePlatformAndSize } from '../utils/designTemplates';
 
 function slugifyKeyword(text) {
   return String(text || 'poster')
@@ -52,6 +54,7 @@ export default function ExcelBulkWorkflow({ brand, onShowToast }) {
   const [isZipping, setIsZipping] = useState(false);
   const [currentItem, setCurrentItem] = useState(null);
   const [resultsMap, setResultsMap] = useState({}); // keyed by keyword_id
+  const activeBatchIdRef = useRef(null);
   const [previewItem, setPreviewItem] = useState(null);
   const [previewImgState, setPreviewImgState] = useState({ loading: false, error: '' });
 
@@ -73,17 +76,21 @@ export default function ExcelBulkWorkflow({ brand, onShowToast }) {
         throw new Error(data.detail || 'Failed to parse Excel file');
       }
 
+      const resolvedSheets = data.sheets || data.available_sheets || ['Master Intent'];
+      const resolvedActiveSheet = data.active_sheet || data.sheet_name || resolvedSheets[0] || 'Master Intent';
+      const resolvedCommercialCount = data.commercial_filtered_count ?? data.total_rows ?? (data.rows || []).length;
+
       setWorkbookMeta({
         file,
-        filename: data.filename,
-        sheets: data.sheets,
-        activeSheet: data.active_sheet,
-        totalRows: data.total_rows,
-        visibleRows: data.visible_rows,
-        hiddenRows: data.hidden_rows,
-        commercialCount: data.commercial_filtered_count,
+        filename: data.filename || file.name,
+        sheets: resolvedSheets,
+        activeSheet: resolvedActiveSheet,
+        totalRows: data.total_rows ?? (data.rows || []).length,
+        visibleRows: data.visible_rows ?? (data.rows || []).length,
+        hiddenRows: data.hidden_rows ?? 0,
+        commercialCount: resolvedCommercialCount,
       });
-      setSelectedSheet(data.active_sheet);
+      setSelectedSheet(resolvedActiveSheet);
       setAllRows(data.rows || []);
       setResultsMap({});
       setExcludedIds(new Set());
@@ -149,19 +156,29 @@ export default function ExcelBulkWorkflow({ brand, onShowToast }) {
 
   const renderPosterBlob = async (postPayload) => {
     const canvas = document.createElement('canvas');
-    canvas.width = 1080;
-    canvas.height = 1080;
+    canvas.width = postPayload.targetWidth || 1080;
+    canvas.height = postPayload.targetHeight || 1080;
     await renderPostToCanvas({
       canvas,
       post: postPayload,
       brand: brand || {},
       styleId: postPayload.styleId || 'signature-orange-1080',
-      formatId: postPayload.formatId || 'instagram-square',
+      formatId: postPayload.formatId,
     });
+
+    if (
+      postPayload.targetWidth &&
+      postPayload.targetHeight &&
+      (canvas.width !== postPayload.targetWidth || canvas.height !== postPayload.targetHeight)
+    ) {
+      throw new Error(
+        `Rendered canvas dimensions ${canvas.width}×${canvas.height} did not match expected ${postPayload.targetWidth}×${postPayload.targetHeight}.`
+      );
+    }
 
     // Verify the canvas actually rendered non-blank pixel content before marking Done
     const ctx = canvas.getContext('2d');
-    const sample = ctx.getImageData(0, 0, 1080, 1080).data;
+    const sample = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
     let nonBlankPixels = 0;
     for (let i = 0; i < sample.length; i += 400) {
       const r = sample[i], g = sample[i + 1], b = sample[i + 2], a = sample[i + 3];
@@ -178,10 +195,15 @@ export default function ExcelBulkWorkflow({ brand, onShowToast }) {
     if (!blob || blob.size < 5000 || !dataUrl.startsWith('data:image/png')) {
       throw new Error('Failed to export valid PNG data from rendered canvas.');
     }
-    return { blob, dataUrl };
+    return { blob, dataUrl, width: canvas.width, height: canvas.height };
   };
 
   const processSingleRow = async (row) => {
+    const platformInfo = resolvePlatformAndSize(row.platform, row.size);
+    if (!platformInfo.valid) {
+      throw new Error(`Row ${row.row_number} (${row.keyword_id}): ${platformInfo.error}`);
+    }
+
     const keywordInput = row.normalized_keyword || row.original_keyword || row.keyword_cluster;
     const constraints = {
       keyword_context: {
@@ -189,6 +211,9 @@ export default function ExcelBulkWorkflow({ brand, onShowToast }) {
         original_keyword: row.original_keyword,
         normalized_keyword: row.normalized_keyword,
         keyword_cluster: row.keyword_cluster,
+        primary_intent: row.primary_intent || '',
+        secondary_intent: row.secondary_intent || '',
+        platform: platformInfo.platform,
       }
     };
 
@@ -208,12 +233,22 @@ export default function ExcelBulkWorkflow({ brand, onShowToast }) {
 
     const d = groqRes.data;
     const category = d.detected_category || d.category || 'services';
-    const validTemplates = new Set(['hiring-master-1080', 'services-fixed-1080', 'signature-orange-1080']);
+    const validTemplates = new Set(['hiring-master-1080', 'services-fixed-1080', 'signature-orange-1080', 'festival-universal-1080']);
     let styleId = validTemplates.has(d.selected_template_id)
       ? d.selected_template_id
-      : (category === 'hiring' ? 'hiring-master-1080' : 'signature-orange-1080');
+      : (category === 'hiring' ? 'hiring-master-1080' : (category === 'festival' ? 'festival-universal-1080' : 'signature-orange-1080'));
     if (category === 'hiring') styleId = 'hiring-master-1080';
     else if (styleId === 'hiring-master-1080') styleId = 'signature-orange-1080';
+
+    const isFest = styleId === 'festival-universal-1080' || category === 'festival';
+    const rawPts = Array.isArray(d.points) ? d.points : (Array.isArray(d.keyPoints) ? d.keyPoints : []);
+    const cleanPts = isFest
+      ? rawPts.filter(p => !/\b(ai\s+development|software\s+development|our\s+capabilities|free\s+quote|book\s+a\s+demo|consulting)\b/i.test(String(p || ''))).slice(0, 3)
+      : rawPts;
+    const rawCta = String(d.cta || '').trim();
+    const safeCta = isFest && (!rawCta || /\b(quote|demo|schedule|book\s+a\s+call|buy\s+now|pricing|consult|hire|apply\s+now|services)\b/i.test(rawCta))
+      ? 'Celebrate With Us'
+      : d.cta;
 
     const postObj = {
       ...d,
@@ -221,17 +256,31 @@ export default function ExcelBulkWorkflow({ brand, onShowToast }) {
       original_keyword: row.original_keyword,
       normalized_keyword: row.normalized_keyword,
       keyword_cluster: row.keyword_cluster,
+      platform: platformInfo.platform,
       topic: row.normalized_keyword || row.original_keyword,
       category,
       styleId,
-      formatId: 'instagram-square',
-      points: Array.isArray(d.points) ? d.points : (Array.isArray(d.keyPoints) ? d.keyPoints : []),
-      deliverables: Array.isArray(d.points) ? d.points : (Array.isArray(d.keyPoints) ? d.keyPoints : []),
-      keyPoints: Array.isArray(d.points) ? d.points : (Array.isArray(d.keyPoints) ? d.keyPoints : []),
+      formatId: platformInfo.formatId,
+      targetWidth: platformInfo.width,
+      targetHeight: platformInfo.height,
+      cta: safeCta,
+      serviceName: isFest ? null : d.serviceName,
+      points: cleanPts,
+      deliverables: isFest ? [] : cleanPts,
+      keyPoints: cleanPts,
     };
 
     if (styleId === 'services-fixed-1080') {
       postObj.imageUrl = resolveServiceIllustrationUrl({ ...postObj, imageUrl: '' }, keywordInput);
+    } else if (styleId === 'festival-universal-1080') {
+      const photoMatch = selectTopicPhoto({
+        topic: keywordInput,
+        category,
+        post: postObj,
+        previousImageUrl: null
+      });
+      postObj.photoMatchStatus = photoMatch.matched ? 'matched' : 'unmatched';
+      postObj.imageUrl = photoMatch.matched ? photoMatch.url : null;
     } else {
       const photoMatch = selectTopicPhoto({
         topic: keywordInput,
@@ -242,18 +291,46 @@ export default function ExcelBulkWorkflow({ brand, onShowToast }) {
       postObj.imageUrl = photoMatch.url || '/images_ai/AI_ML/pexels-pavel-danilyuk-8439099.jpg';
     }
 
-    const { blob, dataUrl } = await renderPosterBlob(postObj);
+    const { blob, dataUrl, width, height } = await renderPosterBlob(postObj);
     const filename = `${row.keyword_id}_${slugifyKeyword(row.original_keyword || row.normalized_keyword)}.png`;
+
+    let v2ContentId = resultsMap[row.keyword_id]?.content_id || null;
+    if (!v2ContentId) {
+      try {
+        const v2Payload = backendApi.buildContentV2Payload(postObj, {
+          source_mode: 'excel_bulk',
+          batch_id: activeBatchIdRef.current || null,
+          keyword_id: row.keyword_id,
+          topic: keywordInput,
+          category,
+          template_id: styleId,
+          platform: platformInfo.platform,
+          format_id: platformInfo.formatId,
+        });
+        const v2Saved = await backendApi.createContentV2(v2Payload);
+        v2ContentId = v2Saved?.content_id || null;
+      } catch (v2Err) {
+        console.warn(`Excel row ${row.keyword_id} v2 persistence skipped:`, v2Err);
+      }
+    }
 
     return {
       keyword_id: row.keyword_id,
+      content_id: v2ContentId,
       original_keyword: row.original_keyword,
       normalized_keyword: row.normalized_keyword,
       keyword_cluster: row.keyword_cluster,
+      platform: platformInfo.platform,
+      format_id: platformInfo.formatId,
+      width,
+      height,
+      dimensions: `${width} × ${height}`,
       status: 'completed',
       category,
       template_id: styleId,
       recommended_template_id: d.selected_template_id || styleId,
+      template_suitability: d.template_suitability || 'suitable',
+      suggested_asset_label: d.suggested_asset_label || category,
       template_selection_reason: d.selection_reason || d.template_selection_reason || '',
       search_intent: d.search_intent || d.topic_intent || '',
       marketing_objective: d.marketing_objective || d.content_purpose || '',
@@ -269,13 +346,29 @@ export default function ExcelBulkWorkflow({ brand, onShowToast }) {
     };
   };
 
-  const runRows = async (rowsToProcess) => {
+  const runRows = async (rowsToProcess, { reuseBatch = false } = {}) => {
     if (rowsToProcess.length === 0) {
       onShowToast?.({ type: 'error', message: 'No rows selected for generation.' });
       return;
     }
     stopRef.current = false;
     setIsRunning(true);
+
+    if (!(reuseBatch && activeBatchIdRef.current)) {
+      activeBatchIdRef.current = null;
+      try {
+        const batch = await backendApi.createBulkBatchV2({
+          source_filename: workbookMeta?.filename || 'excel_upload.xlsx',
+          sheet_name: selectedSheet || 'Master Intent',
+          total_rows: selectedRows.length || rowsToProcess.length,
+        });
+        activeBatchIdRef.current = batch?.batch_id || null;
+      } catch (batchErr) {
+        console.warn('Could not create v2 bulk batch:', batchErr);
+      }
+    }
+
+    const mergedResults = { ...resultsMap };
 
     for (let i = 0; i < rowsToProcess.length; i++) {
       if (stopRef.current) break;
@@ -284,32 +377,56 @@ export default function ExcelBulkWorkflow({ brand, onShowToast }) {
 
       try {
         const resRecord = await processSingleRow(row);
+        mergedResults[row.keyword_id] = resRecord;
         setResultsMap((prev) => ({ ...prev, [row.keyword_id]: resRecord }));
       } catch (err) {
+        const failedRecord = {
+          keyword_id: row.keyword_id,
+          content_id: mergedResults[row.keyword_id]?.content_id || null,
+          original_keyword: row.original_keyword,
+          normalized_keyword: row.normalized_keyword,
+          keyword_cluster: row.keyword_cluster,
+          platform: row.platform || '',
+          dimensions: '',
+          status: 'failed',
+          category: '',
+          template_id: '',
+          model_used: '',
+          headline: '',
+          cta: '',
+          caption: '',
+          filename: '',
+          blob: null,
+          dataUrl: '',
+          error: err.message || 'Generation failed'
+        };
+        mergedResults[row.keyword_id] = failedRecord;
         setResultsMap((prev) => ({
           ...prev,
-          [row.keyword_id]: {
-            keyword_id: row.keyword_id,
-            original_keyword: row.original_keyword,
-            normalized_keyword: row.normalized_keyword,
-            keyword_cluster: row.keyword_cluster,
-            status: 'failed',
-            category: '',
-            template_id: '',
-            model_used: '',
-            headline: '',
-            cta: '',
-            caption: '',
-            filename: '',
-            blob: null,
-            dataUrl: '',
-            error: err.message || 'Generation failed'
-          }
+          [row.keyword_id]: failedRecord
         }));
       }
       // Controlled pacing to reduce Groq 429 rate limits
       if (i < rowsToProcess.length - 1 && !stopRef.current) {
         await new Promise((r) => setTimeout(r, 1400));
+      }
+    }
+
+    if (activeBatchIdRef.current) {
+      try {
+        const trackedRows = selectedRows.length > 0
+          ? selectedRows.map((r) => mergedResults[r.keyword_id]).filter(Boolean)
+          : Object.values(mergedResults);
+        const totalCompleted = trackedRows.filter((r) => r.status === 'completed').length;
+        const totalFailed = trackedRows.filter((r) => r.status === 'failed').length;
+        const finalStatus = totalFailed === 0 ? 'completed' : (totalCompleted === 0 ? 'failed' : 'partial');
+        await backendApi.updateBulkBatchV2(activeBatchIdRef.current, {
+          completed_rows: totalCompleted,
+          failed_rows: totalFailed,
+          status: finalStatus,
+        });
+      } catch (batchUpdErr) {
+        console.warn('Could not finalize v2 bulk batch:', batchUpdErr);
       }
     }
 
@@ -329,7 +446,7 @@ export default function ExcelBulkWorkflow({ brand, onShowToast }) {
       onShowToast?.({ type: 'info', message: 'No failed rows to retry.' });
       return;
     }
-    runRows(failedRows);
+    runRows(failedRows, { reuseBatch: true });
   };
 
   const completedList = useMemo(
@@ -347,6 +464,8 @@ export default function ExcelBulkWorkflow({ brand, onShowToast }) {
       'Original Keyword',
       'Normalized Keyword',
       'Keyword Cluster',
+      'Platform',
+      'Dimensions',
       'Selected Category',
       'Selected Template',
       'Headline',
@@ -359,11 +478,15 @@ export default function ExcelBulkWorkflow({ brand, onShowToast }) {
     const lines = [headers.map(escapeCsv).join(',')];
     for (const row of selectedRows) {
       const rec = resultsMap[row.keyword_id];
+      const platInfo = resolvePlatformAndSize(row.platform, row.size);
+      const dims = rec?.dimensions || (platInfo.valid ? `${platInfo.width} × ${platInfo.height}` : '');
       lines.push([
         row.keyword_id,
         row.original_keyword,
         row.normalized_keyword,
         row.keyword_cluster,
+        rec?.platform || platInfo.platform || row.platform || '',
+        dims,
         rec?.category || '',
         rec?.template_id || '',
         rec?.headline || '',
@@ -427,7 +550,7 @@ export default function ExcelBulkWorkflow({ brand, onShowToast }) {
               <span>Excel Keyword-to-Poster Bulk Generator</span>
             </h3>
             <p className="text-xs text-slate-500 mt-0.5">
-              Reads <code>Keyword ID</code>, <code>Original Keyword</code>, <code>Normalized Keyword</code>, and <code>Keyword Cluster</code> without modifying the source workbook.
+              Reads <code>Keyword ID</code>, <code>Original Keyword</code>, <code>Normalized Keyword</code>, <code>Keyword Cluster</code>, and <code>Platform</code> without modifying the source workbook.
             </p>
           </div>
           <label className="px-4 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold cursor-pointer transition-colors flex items-center gap-2 shrink-0">
@@ -627,6 +750,29 @@ export default function ExcelBulkWorkflow({ brand, onShowToast }) {
             </div>
           )}
 
+          {/* Platform / Size validation warning */}
+          {selectedRows.some((r) => !resolvePlatformAndSize(r.platform, r.size).valid) && (
+            <div
+              data-testid="excel-platform-warning"
+              className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 space-y-1"
+            >
+              <div className="font-bold flex items-center gap-1.5">
+                <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
+                <span>Missing or invalid Platform / Size detected in selected rows (these rows will be reported as failed):</span>
+              </div>
+              <ul className="list-disc pl-5 space-y-0.5 text-[11px]">
+                {selectedRows
+                  .filter((r) => !resolvePlatformAndSize(r.platform, r.size).valid)
+                  .slice(0, 10)
+                  .map((r) => (
+                    <li key={`${r.keyword_id}-${r.row_number}`}>
+                      Row {r.row_number} (<code>{r.keyword_id}</code>): {resolvePlatformAndSize(r.platform, r.size).error}
+                    </li>
+                  ))}
+              </ul>
+            </div>
+          )}
+
           {/* Table Preview */}
           <div className="max-h-96 overflow-y-auto border border-slate-200 rounded-xl">
             <table className="w-full text-left border-collapse text-xs">
@@ -636,6 +782,7 @@ export default function ExcelBulkWorkflow({ brand, onShowToast }) {
                   <th className="p-2.5 font-bold">Keyword ID</th>
                   <th className="p-2.5 font-bold">Original Keyword</th>
                   <th className="p-2.5 font-bold">Cluster</th>
+                  <th className="p-2.5 font-bold">Platform</th>
                   <th className="p-2.5 font-bold">Template / Headline</th>
                   <th className="p-2.5 font-bold">Status</th>
                   <th className="p-2.5 w-16"></th>
@@ -645,6 +792,7 @@ export default function ExcelBulkWorkflow({ brand, onShowToast }) {
                 {filteredRows.slice(Math.max(0, (Number(rangeStart) || 1) - 1), Math.min(filteredRows.length, Number(rangeEnd) || filteredRows.length)).slice(0, 150).map((r) => {
                   const rec = resultsMap[r.keyword_id];
                   const isChecked = !excludedIds.has(r.keyword_id);
+                  const platInfo = resolvePlatformAndSize(r.platform, r.size);
                   return (
                     <tr key={`${r.keyword_id}-${r.row_number}`} className="hover:bg-slate-50/70">
                       <td className="p-2.5">
@@ -653,6 +801,21 @@ export default function ExcelBulkWorkflow({ brand, onShowToast }) {
                       <td className="p-2.5 font-mono font-bold text-slate-700">{r.keyword_id}</td>
                       <td className="p-2.5 text-slate-900 font-medium">{r.original_keyword}</td>
                       <td className="p-2.5 text-slate-500">{r.keyword_cluster}</td>
+                      <td className="p-2.5">
+                        {platInfo.valid ? (
+                          <div>
+                            <span className="font-semibold text-slate-800 block">{platInfo.platform}</span>
+                            <span className="text-[10px] text-slate-500">
+                              {platInfo.width} × {platInfo.height}
+                              {r.size ? ` (${r.size})` : ' (Default)'}
+                            </span>
+                          </div>
+                        ) : (
+                          <span className="text-rose-600 font-semibold text-[11px]" title={platInfo.error}>
+                            {!r.platform ? 'Missing Platform' : (platInfo.sizeValid === false ? `Invalid Size: ${r.size}` : `Invalid: ${r.platform}`)}
+                          </span>
+                        )}
+                      </td>
                       <td className="p-2.5">
                         {rec?.headline ? (
                           <div>
@@ -701,7 +864,14 @@ export default function ExcelBulkWorkflow({ brand, onShowToast }) {
         <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4" data-testid="excel-preview-modal">
           <div className="bg-white rounded-2xl max-w-lg w-full p-4 space-y-3">
             <div className="flex items-center justify-between">
-              <div className="text-xs font-bold text-slate-900">{previewItem.keyword_id}: {previewItem.original_keyword}</div>
+              <div className="text-xs font-bold text-slate-900">
+                {previewItem.keyword_id}: {previewItem.original_keyword}
+                {previewItem.platform && (
+                  <span className="ml-2 px-2 py-0.5 rounded bg-teal-50 text-teal-700 border border-teal-200 font-semibold">
+                    {previewItem.platform} ({previewItem.width} × {previewItem.height} px)
+                  </span>
+                )}
+              </div>
               <button
                 type="button"
                 data-testid="excel-preview-close-btn"
@@ -731,7 +901,7 @@ export default function ExcelBulkWorkflow({ brand, onShowToast }) {
                   data-testid="excel-preview-img"
                   onLoad={() => setPreviewImgState({ loading: false, error: '' })}
                   onError={() => setPreviewImgState({ loading: false, error: 'Failed to load generated poster PNG.' })}
-                  className="w-full rounded-xl"
+                  className="max-w-full max-h-[65vh] object-contain rounded-xl"
                 />
               )}
             </div>

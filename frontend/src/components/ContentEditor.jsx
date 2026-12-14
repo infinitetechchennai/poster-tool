@@ -28,6 +28,7 @@ import {
   Upload
 } from 'lucide-react';
 import { exportService } from '../services/exportService';
+import { backendApi } from '../services/backendApi';
 import { pickImageForTopic } from '../utils/localAiImages';
 import { deriveSignatureSectionHeading } from '../services/renderers/signatureMarketingRenderer';
 
@@ -135,7 +136,101 @@ export default function ContentEditor({
   const [autoSyncContent, setAutoSyncContent] = useState(false);
   const [newTechInput, setNewTechInput] = useState('');
   const [activeStageIndex, setActiveStageIndex] = useState(0);
+  const [versionsList, setVersionsList] = useState(post?.versions || []);
+  const [reviewsList, setReviewsList] = useState(post?.reviews || []);
+  const [isSavingVersion, setIsSavingVersion] = useState(false);
+  const [isSubmittingReview, setIsSubmittingReview] = useState(false);
+  const [reviewFeedback, setReviewFeedback] = useState('');
   const debounceTimerRef = useRef(null);
+
+  useEffect(() => {
+    setVersionsList(Array.isArray(post?.versions) ? post.versions : []);
+    setReviewsList(Array.isArray(post?.reviews) ? post.reviews : []);
+  }, [post?.contentId, post?.versions, post?.reviews]);
+
+  const refreshContentHistory = async (cid) => {
+    if (!cid) return;
+    try {
+      const detail = await backendApi.getContentDetailV2(cid);
+      setVersionsList(detail.versions || []);
+      setReviewsList(detail.reviews || []);
+      onUpdateField?.('currentVersionNumber', detail.current_version_number);
+      const activeVer = (detail.versions || []).find((v) => v.version_number === detail.current_version_number);
+      if (activeVer) onUpdateField?.('currentVersionId', activeVer.version_id);
+      onUpdateField?.('reviewStatus', detail.review_status);
+      onUpdateField?.('versions', detail.versions || []);
+      onUpdateField?.('reviews', detail.reviews || []);
+    } catch (err) {
+      console.warn('Could not refresh content history:', err);
+    }
+  };
+
+  const handleSaveNewVersion = async () => {
+    if (!post?.contentId || isSavingVersion) return;
+    setIsSavingVersion(true);
+    try {
+      const built = backendApi.buildContentV2Payload(post, {
+        template_id: styleId,
+        category: selectedCategory || post?.category,
+      });
+      const newVer = await backendApi.appendContentVersionV2(post.contentId, {
+        ...built.initial_version,
+        origin: 'user_edited',
+        change_summary: 'Manual edit saved from Content Editor',
+      });
+      await refreshContentHistory(post.contentId);
+      onShowToast?.({ type: 'success', message: `Saved immutable version v${newVer.version_number}` });
+    } catch (err) {
+      onShowToast?.({ type: 'error', message: err.message || 'Failed to save new version' });
+    } finally {
+      setIsSavingVersion(false);
+    }
+  };
+
+  const handleRestoreVersion = async (versionNum) => {
+    if (!post?.contentId || isSavingVersion) return;
+    setIsSavingVersion(true);
+    try {
+      const restored = await backendApi.restoreContentVersionV2(post.contentId, versionNum);
+      onUpdateField?.('headline', restored.headline || '');
+      if (restored.subheadline !== null) onUpdateField?.('subheadline', restored.subheadline);
+      if (restored.description !== null) onUpdateField?.('description', restored.description);
+      const pts = Array.isArray(restored.bullet_points) ? restored.bullet_points : [];
+      onUpdateField?.('points', pts);
+      onUpdateField?.('keyPoints', pts);
+      onUpdateField?.('deliverables', pts);
+      if (restored.cta !== null) onUpdateField?.('cta', restored.cta);
+      if (restored.secondary_message !== null) onUpdateField?.('secondaryMessage', restored.secondary_message);
+      if (restored.linkedin_caption !== null) onUpdateField?.('caption', restored.linkedin_caption);
+      if (Array.isArray(restored.hashtags)) onUpdateField?.('hashtags', restored.hashtags);
+      await refreshContentHistory(post.contentId);
+      onShowToast?.({ type: 'success', message: `Restored v${versionNum} as new version v${restored.version_number}` });
+    } catch (err) {
+      onShowToast?.({ type: 'error', message: err.message || 'Failed to restore version' });
+    } finally {
+      setIsSavingVersion(false);
+    }
+  };
+
+  const handleSubmitReview = async (toStatus) => {
+    if (!post?.contentId || isSubmittingReview) return;
+    setIsSubmittingReview(true);
+    try {
+      await backendApi.createContentReviewV2(post.contentId, {
+        version_id: post.currentVersionId || null,
+        to_status: toStatus,
+        reviewer_name: 'reviewer',
+        feedback: reviewFeedback.trim() || null,
+      });
+      setReviewFeedback('');
+      await refreshContentHistory(post.contentId);
+      onShowToast?.({ type: 'success', message: `Review status updated to ${toStatus}` });
+    } catch (err) {
+      onShowToast?.({ type: 'error', message: err.message || 'Failed to submit review' });
+    } finally {
+      setIsSubmittingReview(false);
+    }
+  };
 
   // Keep local headlineInput in sync when post?.headline changes externally (unless user is actively typing)
   useEffect(() => {
@@ -2015,6 +2110,117 @@ export default function ContentEditor({
           Generated using {post.source === 'groq' ? 'Groq LPU + Pollinations AI' : post.source === 'ollama' ? 'Ollama Local AI model' : 'PostCraft Built-in Template Engine'}.
         </span>
       </div>
+
+      {/* Stage 2C: Immutable Version History & Review Workflow */}
+      {post.contentId && (
+        <div
+          data-testid="content-version-review-panel"
+          className="mt-4 p-3.5 rounded-xl bg-slate-50/90 border border-slate-200 space-y-3"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <span className="text-xs font-bold uppercase tracking-wider text-slate-700">
+                PostgreSQL Versioning &amp; Review
+              </span>
+              <span
+                data-testid="current-version-badge"
+                className="text-[11px] font-mono font-bold px-2 py-0.5 rounded bg-teal-50 text-teal-800 border border-teal-200"
+              >
+                v{post.currentVersionNumber || 1}
+              </span>
+              <span
+                data-testid="current-review-badge"
+                className="text-[11px] font-semibold px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200"
+              >
+                {post.reviewStatus || 'draft'}
+              </span>
+            </div>
+            <button
+              type="button"
+              data-testid="save-new-version-btn"
+              disabled={isSavingVersion}
+              onClick={handleSaveNewVersion}
+              className="px-3 py-1.5 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold transition-colors disabled:opacity-50"
+            >
+              {isSavingVersion ? 'Saving...' : 'Save New Version'}
+            </button>
+          </div>
+
+          {/* Version History List & Restore */}
+          {versionsList.length > 0 && (
+            <div className="space-y-1">
+              <div className="text-[11px] font-semibold text-slate-500">Version History ({versionsList.length})</div>
+              <div className="max-h-28 overflow-y-auto space-y-1">
+                {versionsList.map((ver) => (
+                  <div
+                    key={ver.version_id}
+                    className="flex items-center justify-between gap-2 text-[11px] bg-white px-2.5 py-1.5 rounded-lg border border-slate-200"
+                  >
+                    <div className="truncate">
+                      <span className="font-mono font-bold text-slate-800">v{ver.version_number}</span>
+                      <span className="text-slate-400 mx-1.5">•</span>
+                      <span className="text-slate-600">{ver.origin}</span>
+                      <span className="text-slate-400 mx-1.5">•</span>
+                      <span className="text-slate-700 font-medium">{ver.headline}</span>
+                    </div>
+                    {ver.version_number !== (post.currentVersionNumber || 1) && (
+                      <button
+                        type="button"
+                        data-testid={`restore-version-${ver.version_number}`}
+                        disabled={isSavingVersion}
+                        onClick={() => handleRestoreVersion(ver.version_number)}
+                        className="shrink-0 text-[10px] font-semibold text-teal-700 hover:text-teal-900 bg-teal-50 px-2 py-0.5 rounded border border-teal-200"
+                      >
+                        Restore
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Review Transition Controls */}
+          <div className="pt-2 border-t border-slate-200 space-y-2">
+            <input
+              type="text"
+              value={reviewFeedback}
+              onChange={(e) => setReviewFeedback(e.target.value)}
+              placeholder="Optional reviewer feedback for this version..."
+              className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs text-slate-700 focus:outline-none focus:border-teal-600"
+            />
+            <div className="flex flex-wrap gap-1.5">
+              {[
+                { status: 'pending_review', label: 'Submit for Review', cls: 'bg-blue-50 text-blue-700 border-blue-200 hover:bg-blue-100' },
+                { status: 'approved', label: 'Approve', cls: 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100' },
+                { status: 'revision_required', label: 'Needs Revision', cls: 'bg-amber-50 text-amber-700 border-amber-200 hover:bg-amber-100' },
+                { status: 'rejected', label: 'Reject', cls: 'bg-rose-50 text-rose-700 border-rose-200 hover:bg-rose-100' },
+              ].map((act) => (
+                <button
+                  key={act.status}
+                  type="button"
+                  data-testid={`review-btn-${act.status}`}
+                  disabled={isSubmittingReview}
+                  onClick={() => handleSubmitReview(act.status)}
+                  className={`px-2.5 py-1 rounded-lg border text-[11px] font-semibold transition-colors ${act.cls}`}
+                >
+                  {act.label}
+                </button>
+              ))}
+            </div>
+            {reviewsList.length > 0 && (
+              <div className="text-[11px] text-slate-500 space-y-0.5 max-h-20 overflow-y-auto">
+                {reviewsList.map((rv) => (
+                  <div key={rv.review_id}>
+                    <span className="font-semibold text-slate-700">{rv.from_status || 'new'} → {rv.to_status}</span>
+                    {rv.feedback ? `: ${rv.feedback}` : ''}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

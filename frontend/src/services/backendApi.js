@@ -254,5 +254,186 @@ export const backendApi = {
       throw new Error(err.detail || `Failed to retry ${platform}`);
     }
     return await res.json();
+  },
+
+  // -----------------------------------------------------------------------
+  // Stage 2C: /api/v2/* Content Versioning, Review History & Batch APIs
+  // -----------------------------------------------------------------------
+  buildContentV2Payload(post, meta = {}) {
+    const bulletList = Array.isArray(post?.points) && post.points.length
+      ? post.points
+      : (Array.isArray(post?.keyPoints) && post.keyPoints.length
+        ? post.keyPoints
+        : (Array.isArray(post?.deliverables) && post.deliverables.length
+          ? post.deliverables
+          : (Array.isArray(post?.requirements) ? post.requirements : [])));
+    const hashtags = Array.isArray(post?.hashtags) ? post.hashtags.map(String) : [];
+
+    return {
+      source_mode: meta.source_mode || 'single',
+      batch_id: meta.batch_id || null,
+      keyword_id: meta.keyword_id || post?.keyword_id || null,
+      topic: String(meta.topic || post?.topic || post?.headline || 'Untitled Topic').trim(),
+      category: String(meta.category || post?.category || post?.detected_category || 'services').trim(),
+      template_id: String(meta.template_id || post?.styleId || 'signature-orange-1080').trim(),
+      platform: meta.platform || post?.platform || null,
+      format_id: String(meta.format_id || post?.formatId || 'instagram-square').trim(),
+      initial_version: {
+        origin: 'ai_generated',
+        model_used: post?.model_used || 'groq',
+        headline: String(post?.headline || post?.title || 'Untitled Headline').trim(),
+        subheadline: post?.subheadline || post?.tagline || null,
+        description: post?.description || null,
+        bullet_points: bulletList.map((b) => String(b)),
+        cta: post?.cta || null,
+        secondary_message: post?.secondaryMessage || post?.keyMessage || null,
+        linkedin_caption: post?.caption || null,
+        hashtags,
+        raw_payload: {
+          headline: post?.headline || '',
+          subheadline: post?.subheadline || '',
+          description: post?.description || '',
+          points: bulletList.map((b) => String(b)),
+          cta: post?.cta || '',
+          secondaryMessage: post?.secondaryMessage || '',
+          caption: post?.caption || '',
+          hashtags,
+          styleId: meta.template_id || post?.styleId || '',
+          formatId: meta.format_id || post?.formatId || 'instagram-square',
+        },
+        change_summary: meta.change_summary || 'Initial AI-generated version',
+        created_by: meta.created_by || 'user',
+      },
+    };
+  },
+
+  async createContentV2(payload) {
+    const res = await fetch('/api/v2/contents', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.detail || 'Failed to persist generated content');
+    }
+    return await res.json();
+  },
+
+  async listContentsV2(params = {}) {
+    try {
+      const qs = new URLSearchParams();
+      if (params.category) qs.set('category', params.category);
+      if (params.review_status) qs.set('review_status', params.review_status);
+      if (params.batch_id) qs.set('batch_id', params.batch_id);
+      if (params.include_archived) qs.set('include_archived', 'true');
+      if (params.search) qs.set('search', params.search);
+      if (params.limit) qs.set('limit', String(params.limit));
+      const res = await fetch(`/api/v2/contents?${qs.toString()}`);
+      if (!res.ok) throw new Error(`Failed to list contents: ${res.status}`);
+      return await res.json();
+    } catch (err) {
+      console.warn('Could not list v2 contents:', err);
+      return [];
+    }
+  },
+
+  async getContentDetailV2(contentId) {
+    const res = await fetch(`/api/v2/contents/${encodeURIComponent(contentId)}`);
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.detail || 'Failed to load content history');
+    }
+    return await res.json();
+  },
+
+  async appendContentVersionV2(contentId, versionPayload) {
+    const res = await fetch(`/api/v2/contents/${encodeURIComponent(contentId)}/versions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(versionPayload),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.detail || 'Failed to save new content version');
+    }
+    return await res.json();
+  },
+
+  async restoreContentVersionV2(contentId, versionNumber, createdBy = 'user') {
+    const res = await fetch(
+      `/api/v2/contents/${encodeURIComponent(contentId)}/restore/${encodeURIComponent(versionNumber)}?created_by=${encodeURIComponent(createdBy)}`,
+      { method: 'POST' }
+    );
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.detail || 'Failed to restore version');
+    }
+    return await res.json();
+  },
+
+  async createContentReviewV2(contentId, reviewPayload) {
+    const res = await fetch(`/api/v2/contents/${encodeURIComponent(contentId)}/reviews`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(reviewPayload),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.detail || 'Failed to record review transition');
+    }
+    return await res.json();
+  },
+
+  async createBulkBatchV2(batchPayload) {
+    const res = await fetch('/api/v2/batches', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(batchPayload),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.detail || 'Failed to create bulk batch');
+    }
+    return await res.json();
+  },
+
+  async updateBulkBatchV2(batchId, updatePayload) {
+    const res = await fetch(`/api/v2/batches/${encodeURIComponent(batchId)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(updatePayload),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.detail || 'Failed to update bulk batch');
+    }
+    return await res.json();
+  },
+
+  async savePosterV2(posterPayload) {
+    const res = await fetch('/api/v2/posters', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(posterPayload),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.detail || 'Failed to save v2 poster metadata');
+    }
+    return await res.json();
+  },
+
+  async listPostersV2(contentId = null, limit = 50) {
+    try {
+      const qs = new URLSearchParams({ limit: String(limit) });
+      if (contentId) qs.set('content_id', contentId);
+      const res = await fetch(`/api/v2/posters?${qs.toString()}`);
+      if (!res.ok) throw new Error(`Failed to list v2 posters: ${res.status}`);
+      return await res.json();
+    } catch (err) {
+      console.warn('Could not list v2 posters:', err);
+      return [];
+    }
   }
 };

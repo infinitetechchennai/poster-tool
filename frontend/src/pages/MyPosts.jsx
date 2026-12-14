@@ -42,28 +42,64 @@ export default function MyPosts({
     const list = storageService.getSavedPosts();
     setPosts(list);
 
-    // Fetch posters persisted in PostgreSQL database
+    // Fetch posters persisted in PostgreSQL database (legacy + v2)
     try {
-      const dbRes = await backendApi.getSavedPostersFromDb();
-      if (dbRes && dbRes.posters && dbRes.posters.length > 0) {
-        setPosts(prev => {
-          const existingIds = new Set(prev.map(p => p.id || p.poster_id));
-          const dbItems = dbRes.posters
-            .filter(dp => !existingIds.has(dp.poster_id))
-            .map(dp => ({
-              id: dp.poster_id,
-              headline: dp.title || dp.header,
-              topic: dp.title,
-              description: dp.description,
-              dataUrl: dp.output_path || dp.image_url,
-              styleId: dp.template_id,
-              formatId: dp.aspect_ratio,
-              savedAt: dp.rendered_at,
-              source: 'PostgreSQL Database'
-            }));
-          return [...dbItems, ...prev];
-        });
-      }
+      const [dbRes, v2Posters, v2Contents] = await Promise.all([
+        backendApi.getSavedPostersFromDb(),
+        backendApi.listPostersV2(null, 50),
+        backendApi.listContentsV2({ limit: 50 }),
+      ]);
+
+      const contentById = new Map((v2Contents || []).map((c) => [c.content_id, c]));
+
+      setPosts((prev) => {
+        const seenIds = new Set(prev.map((p) => p.id || p.poster_id || p.contentId));
+        const seenPaths = new Set(prev.map((p) => p.output_path || p.dataUrl).filter(Boolean));
+        const merged = [...prev];
+
+        for (const vp of v2Posters || []) {
+          if (seenIds.has(vp.poster_id) || (vp.output_path && seenPaths.has(vp.output_path))) continue;
+          const cMeta = vp.content_id ? contentById.get(vp.content_id) : null;
+          seenIds.add(vp.poster_id);
+          if (vp.output_path) seenPaths.add(vp.output_path);
+          merged.push({
+            id: vp.poster_id,
+            contentId: vp.content_id,
+            currentVersionId: vp.version_id,
+            currentVersionNumber: cMeta?.current_version_number || 1,
+            reviewStatus: cMeta?.review_status || 'draft',
+            headline: cMeta?.topic || 'Saved Poster',
+            topic: cMeta?.topic || 'Saved Poster',
+            category: cMeta?.category || 'services',
+            dataUrl: vp.output_path,
+            output_path: vp.output_path,
+            styleId: cMeta?.template_id || 'signature-orange-1080',
+            formatId: cMeta?.format_id || 'instagram-square',
+            savedAt: vp.rendered_at,
+            source: 'PostgreSQL v2',
+          });
+        }
+
+        for (const dp of dbRes?.posters || []) {
+          if (seenIds.has(dp.poster_id) || (dp.output_path && seenPaths.has(dp.output_path))) continue;
+          seenIds.add(dp.poster_id);
+          if (dp.output_path) seenPaths.add(dp.output_path);
+          merged.push({
+            id: dp.poster_id,
+            headline: dp.title || dp.header,
+            topic: dp.title,
+            description: dp.description,
+            dataUrl: dp.output_path || dp.image_url,
+            output_path: dp.output_path,
+            styleId: dp.template_id,
+            formatId: dp.aspect_ratio,
+            savedAt: dp.rendered_at,
+            source: 'PostgreSQL Database',
+          });
+        }
+
+        return merged;
+      });
     } catch (err) {
       console.warn('Could not sync with PostgreSQL:', err);
     }
@@ -120,6 +156,57 @@ export default function MyPosts({
       (p.description && p.description.toLowerCase().includes(q))
     );
   });
+
+  const handleReopenWithHydration = async (postItem) => {
+    const alreadyHydrated = Boolean(
+      postItem?._hydrated ||
+      (postItem?.description && (postItem?.points?.length || postItem?.keyPoints?.length))
+    );
+    if (!postItem?.contentId || alreadyHydrated) {
+      onReopenPost?.(postItem);
+      return;
+    }
+
+    try {
+      const detail = await backendApi.getContentDetailV2(postItem.contentId);
+      const versions = Array.isArray(detail?.versions) ? detail.versions : [];
+      const matchedVersion =
+        versions.find((v) => postItem.currentVersionId && v.version_id === postItem.currentVersionId) ||
+        versions.find((v) => v.version_number === detail?.current_version_number) ||
+        versions[versions.length - 1] ||
+        null;
+
+      const points = Array.isArray(matchedVersion?.points) ? matchedVersion.points : (postItem.points || []);
+      const hydratedPost = {
+        ...postItem,
+        posterId: postItem.posterId || postItem.savedPosterId || postItem.id,
+        contentId: detail?.content_id || postItem.contentId,
+        currentVersionNumber: matchedVersion?.version_number || detail?.current_version_number || postItem.currentVersionNumber,
+        currentVersionId: matchedVersion?.version_id || postItem.currentVersionId,
+        reviewStatus: detail?.review_status || postItem.reviewStatus,
+        category: detail?.category || postItem.category,
+        styleId: detail?.template_id || postItem.styleId,
+        formatId: detail?.format_id || postItem.formatId,
+        headline: matchedVersion?.headline || postItem.headline || detail?.topic || '',
+        subheadline: matchedVersion?.subheadline || postItem.subheadline || '',
+        description: matchedVersion?.description || postItem.description || '',
+        points,
+        keyPoints: points,
+        deliverables: points,
+        cta: matchedVersion?.cta || postItem.cta || '',
+        secondaryMessage: matchedVersion?.secondary_message || postItem.secondaryMessage || '',
+        caption: matchedVersion?.linkedin_caption || postItem.caption || '',
+        hashtags: Array.isArray(matchedVersion?.hashtags) ? matchedVersion.hashtags : (postItem.hashtags || []),
+        versions,
+        reviews: Array.isArray(detail?.reviews) ? detail.reviews : (postItem.reviews || []),
+        _hydrated: true,
+      };
+      onReopenPost?.(hydratedPost);
+    } catch (err) {
+      console.warn('Failed to hydrate v2 content before reopen, falling back to card data:', err);
+      onReopenPost?.(postItem);
+    }
+  };
 
   return (
     <div className="space-y-6 pb-12">
@@ -205,7 +292,7 @@ export default function MyPosts({
             <PostCard
               key={post.id}
               post={post}
-              onEdit={onReopenPost}
+              onEdit={handleReopenWithHydration}
               onDelete={handleDelete}
               onPreview={(p) => setPreviewModalPost(p)}
               onShowToast={onShowToast}
