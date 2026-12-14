@@ -18,6 +18,7 @@ from backend.app.schemas.groq import GroqGenerateRequest, GroqGenerateResponse
 from backend.app.services.groq.groq_service import backend_groq_service
 from backend.app.routers.google_business import router as google_business_router
 from backend.app.routers.publishing import router as publishing_router
+from backend.app.routers.content_v2 import router as content_v2_router
 from backend.app.services.publishing.scheduler_service import publishing_scheduler
 from engine.intent_service import IntentExpansionService
 from engine.renderer import PosterRenderer
@@ -50,6 +51,8 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+app.include_router(content_v2_router)
 
 intent_service = IntentExpansionService()
 poster_renderer = PosterRenderer(
@@ -224,6 +227,153 @@ def generate_content_with_groq(req: GroqGenerateRequest):
     return res
 
 
+PLATFORM_DIMENSIONS = {
+    "instagram": {"platform": "Instagram", "format_id": "instagram-square", "width": 1080, "height": 1080},
+    "linkedin": {"platform": "LinkedIn", "format_id": "linkedin-landscape", "width": 1200, "height": 627},
+    "facebook": {"platform": "Facebook", "format_id": "facebook-portrait", "width": 1080, "height": 1350},
+    "x (twitter)": {"platform": "X (Twitter)", "format_id": "x-landscape", "width": 1200, "height": 675},
+}
+
+PLATFORM_ALIASES = {
+    "instagram": "instagram",
+    "ig": "instagram",
+    "linkedin": "linkedin",
+    "li": "linkedin",
+    "facebook": "facebook",
+    "fb": "facebook",
+    "x (twitter)": "x (twitter)",
+    "x": "x (twitter)",
+    "twitter": "x (twitter)",
+    "x/twitter": "x (twitter)",
+}
+
+EXCEL_SIZE_SPECS = {
+    "1080x1080": {"label": "Instagram Square (1080x1080)", "width": 1080, "height": 1080, "default_format_id": "instagram-square"},
+    "1080x1350": {"label": "Portrait (1080x1350)", "width": 1080, "height": 1350, "default_format_id": "instagram-portrait"},
+    "1080x1920": {"label": "Instagram Story (1080x1920)", "width": 1080, "height": 1920, "default_format_id": "instagram-story"},
+    "1200x675": {"label": "X Landscape (1200x675)", "width": 1200, "height": 675, "default_format_id": "x-landscape"},
+    "1200x627": {"label": "LinkedIn Landscape (1200x627)", "width": 1200, "height": 627, "default_format_id": "linkedin-landscape"},
+}
+
+EXCEL_SIZE_ALIASES = {
+    "1080x1080": "1080x1080",
+    "1080×1080": "1080x1080",
+    "instagram square": "1080x1080",
+    "instagram square: 1080x1080": "1080x1080",
+    "instagram square (1080x1080)": "1080x1080",
+    "square": "1080x1080",
+    "1080x1350": "1080x1350",
+    "1080×1350": "1080x1350",
+    "portrait": "1080x1350",
+    "portrait: 1080x1350": "1080x1350",
+    "portrait (1080x1350)": "1080x1350",
+    "instagram portrait": "1080x1350",
+    "linkedin portrait": "1080x1350",
+    "facebook portrait": "1080x1350",
+    "1080x1920": "1080x1920",
+    "1080×1920": "1080x1920",
+    "instagram story": "1080x1920",
+    "instagram story: 1080x1920": "1080x1920",
+    "instagram story (1080x1920)": "1080x1920",
+    "story": "1080x1920",
+    "1200x675": "1200x675",
+    "1200×675": "1200x675",
+    "x landscape": "1200x675",
+    "x landscape: 1200x675": "1200x675",
+    "x landscape (1200x675)": "1200x675",
+    "1200x627": "1200x627",
+    "1200×627": "1200x627",
+    "linkedin landscape": "1200x627",
+    "linkedin landscape: 1200x627": "1200x627",
+    "linkedin landscape (1200x627)": "1200x627",
+}
+
+
+def _normalize_size_token(raw_size: str) -> str:
+    s = " ".join(str(raw_size or "").strip().lower().split())
+    s = s.replace(" × ", "x").replace(" x ", "x").replace("×", "x")
+    return s
+
+
+def resolve_excel_size(raw_size: str, platform_info: dict) -> dict:
+    """
+    Validate and normalize an Excel Size cell independently of Platform.
+    When Size is missing/blank, preserves backward compatibility by falling back
+    to the platform's default dimensions.
+    """
+    cleaned = str(raw_size or "").strip()
+    if not cleaned:
+        return {
+            "size": "",
+            "size_valid": True,
+            "size_error": "",
+            "size_source": "platform_default",
+            "format_id": platform_info.get("format_id"),
+            "target_width": platform_info.get("target_width"),
+            "target_height": platform_info.get("target_height"),
+        }
+
+    norm = _normalize_size_token(cleaned)
+    canonical = EXCEL_SIZE_ALIASES.get(norm)
+    if not canonical or canonical not in EXCEL_SIZE_SPECS:
+        return {
+            "size": cleaned,
+            "size_valid": False,
+            "size_error": (
+                f"Invalid Size '{cleaned}'. Supported: 1080x1080, 1080x1350, "
+                "1080x1920, 1200x675, 1200x627."
+            ),
+            "size_source": "invalid",
+            "format_id": None,
+            "target_width": None,
+            "target_height": None,
+        }
+
+    spec = EXCEL_SIZE_SPECS[canonical]
+    return {
+        "size": canonical,
+        "size_valid": True,
+        "size_error": "",
+        "size_source": "size_column",
+        "format_id": spec["default_format_id"],
+        "target_width": spec["width"],
+        "target_height": spec["height"],
+    }
+
+
+def resolve_excel_platform(raw_platform: str) -> dict:
+    """Validate and normalize an Excel Platform cell into canonical platform and target dimensions."""
+    cleaned = str(raw_platform or "").strip()
+    if not cleaned:
+        return {
+            "platform": "",
+            "platform_valid": False,
+            "platform_error": "Missing Platform value. Supported: Instagram, LinkedIn, Facebook, X (Twitter).",
+            "format_id": None,
+            "target_width": None,
+            "target_height": None,
+        }
+    canonical_key = PLATFORM_ALIASES.get(cleaned.lower())
+    if not canonical_key or canonical_key not in PLATFORM_DIMENSIONS:
+        return {
+            "platform": cleaned,
+            "platform_valid": False,
+            "platform_error": f"Invalid Platform '{cleaned}'. Supported: Instagram, LinkedIn, Facebook, X (Twitter).",
+            "format_id": None,
+            "target_width": None,
+            "target_height": None,
+        }
+    spec = PLATFORM_DIMENSIONS[canonical_key]
+    return {
+        "platform": spec["platform"],
+        "platform_valid": True,
+        "platform_error": "",
+        "format_id": spec["format_id"],
+        "target_width": spec["width"],
+        "target_height": spec["height"],
+    }
+
+
 @app.post("/api/excel/parse-keywords")
 async def parse_excel_keywords(
     file: UploadFile = File(...),
@@ -232,7 +382,7 @@ async def parse_excel_keywords(
     """
     Parses an uploaded Excel workbook (.xlsx) in memory without modifying the source file.
     Extracts Keyword ID (A), Original Keyword (B), Normalized Keyword (C), Keyword Cluster (D),
-    plus Primary Intent (E) and Secondary Intent (F) for row filtering.
+    Primary Intent (E), Secondary Intent (F), and Platform (G).
     """
     import io
     import openpyxl
@@ -269,12 +419,17 @@ async def parse_excel_keywords(
     idx_clus = find_col(["keyword cluster", "cluster"], 3)
     idx_p_int = find_col(["primary intent"], 4)
     idx_s_int = find_col(["secondary intent"], 5)
+    idx_platform = find_col(["platform"], 6)
+    idx_size = find_col(["size"], None)
 
     rows = []
     hidden_count = 0
     for r_num in range(2, ws.max_row + 1):
-        vals = [ws.cell(row=r_num, column=c).value for c in range(1, max(6, len(header_row)) + 1)]
+        max_col = max(7, len(header_row), (idx_size + 1) if idx_size is not None else 7)
+        vals = [ws.cell(row=r_num, column=c).value for c in range(1, max_col + 1)]
         def cell_str(i):
+            if i is None:
+                return ""
             v = vals[i] if i < len(vals) else None
             return str(v).strip() if v is not None else ""
 
@@ -288,6 +443,8 @@ async def parse_excel_keywords(
         kw_id = cell_str(idx_id) or f"ROW{r_num}"
         p_int = cell_str(idx_p_int)
         s_int = cell_str(idx_s_int)
+        platform_info = resolve_excel_platform(cell_str(idx_platform))
+        size_info = resolve_excel_size(cell_str(idx_size), platform_info)
         is_hidden = bool(ws.row_dimensions[r_num].hidden)
         if is_hidden:
             hidden_count += 1
@@ -301,12 +458,28 @@ async def parse_excel_keywords(
             "keyword_cluster": clus_kw,
             "primary_intent": p_int,
             "secondary_intent": s_int,
+            **platform_info,
+            **size_info,
             "excel_visible": not is_hidden,
             "is_commercial_filtered": is_commercial,
         })
 
     visible_count = sum(1 for r in rows if r["excel_visible"])
+    invalid_platform_count = sum(1 for r in rows if not r["platform_valid"])
+    invalid_size_count = sum(1 for r in rows if not r["size_valid"])
+    return {
+        "success": True,
+        "sheet_name": active_sheet,
+        "available_sheets": sheets,
+        "total_rows": len(rows),
+        "visible_rows": visible_count,
+        "hidden_rows": hidden_count,
+        "invalid_platform_count": invalid_platform_count,
+        "invalid_size_count": invalid_size_count,
+        "rows": rows,
+    }
     commercial_count = sum(1 for r in rows if r["is_commercial_filtered"])
+    invalid_platform_count = sum(1 for r in rows if not r["platform_valid"])
     return {
         "success": True,
         "filename": file.filename,
@@ -316,6 +489,7 @@ async def parse_excel_keywords(
         "visible_rows": visible_count,
         "hidden_rows": hidden_count,
         "commercial_filtered_count": commercial_count,
+        "invalid_platform_count": invalid_platform_count,
         "rows": rows,
     }
 
