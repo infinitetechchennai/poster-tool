@@ -345,7 +345,7 @@ export function resolveSignatureBulletPoints(post = {}, topic = '') {
     }
   }
 
-  return cleaned.slice(0, 5);
+  return cleaned.slice(0, 4);
 }
 
 /**
@@ -367,15 +367,23 @@ const CIRCLE_R_PHOTO = 394; // 788px circular photo mask
 const LEFT_X = 65;
 const SAFETY_GAP = 34; // Minimum clear gap between left content and outer orange ring
 
+let activeGeom = {
+  circleCx: CIRCLE_CX,
+  circleCy: CIRCLE_CY,
+  circleROuter: CIRCLE_R_OUTER,
+  leftX: LEFT_X,
+  maxTextColW: 395
+};
+
 /**
  * Computes the exact maximum allowed horizontal width for left-column content at a given Y coordinate,
  * keeping at least SAFETY_GAP pixels of clear breathing room before the outer orange circular frame.
  */
 export function getMaxContentWidthAtY(y) {
-  const dy = y - CIRCLE_CY;
-  if (Math.abs(dy) >= CIRCLE_R_OUTER) return 940;
-  const ringLeftX = CIRCLE_CX - Math.sqrt(CIRCLE_R_OUTER * CIRCLE_R_OUTER - dy * dy);
-  return Math.max(260, Math.floor(ringLeftX - LEFT_X - SAFETY_GAP));
+  const dy = y - activeGeom.circleCy;
+  if (Math.abs(dy) >= activeGeom.circleROuter) return Math.max(activeGeom.maxTextColW, 640);
+  const ringLeftX = activeGeom.circleCx - Math.sqrt(activeGeom.circleROuter * activeGeom.circleROuter - dy * dy);
+  return Math.max(260, Math.floor(ringLeftX - activeGeom.leftX - SAFETY_GAP));
 }
 
 /**
@@ -641,7 +649,7 @@ function layoutDescriptionMeasured(ctx, text, startY, maxEndY, startFontSize = 2
 
     const wrapped = wrapTextMeasured(ctx, clean, (idx) => {
       const lineY = startY + (idx + 1) * lineHeight;
-      return Math.min(395, getMaxContentWidthAtY(lineY));
+      return Math.min(activeGeom.maxTextColW, getMaxContentWidthAtY(lineY));
     });
 
     const totalH = wrapped.length * lineHeight;
@@ -655,18 +663,15 @@ function layoutDescriptionMeasured(ctx, text, startY, maxEndY, startFontSize = 2
     }
   }
 
-  // Fallback at 14px if user pasted a very long paragraph
-  const fontSize = 14;
-  const lineHeight = 20;
+  // Fallback at 13px if user pasted a very long paragraph (avoid mid-word truncation)
+  const fontSize = 13;
+  const lineHeight = 18;
   ctx.font = `400 ${fontSize}px 'Plus Jakarta Sans', Inter, sans-serif`;
   const wrapped = wrapTextMeasured(ctx, clean, (idx) =>
-    Math.min(395, getMaxContentWidthAtY(startY + (idx + 1) * lineHeight))
+    Math.min(activeGeom.maxTextColW, getMaxContentWidthAtY(startY + (idx + 1) * lineHeight))
   );
   const maxLines = Math.max(2, Math.floor(availableH / lineHeight));
   const clipped = wrapped.slice(0, maxLines);
-  if (wrapped.length > maxLines && clipped.length > 0) {
-    clipped[clipped.length - 1] = clipped[clipped.length - 1].replace(/[,;:\s]+$/, '') + '…';
-  }
   return {
     lines: clipped,
     fontSize,
@@ -701,16 +706,16 @@ function drawOrangeCheckBullet(ctx, cx, cy, r = 9.5) {
  * Automatically adjusts bullet font size and vertical spacing so 1–6 bullet points fit cleanly
  * inside [startY .. maxEndY] with guaranteed circular-frame clearance on every wrapped line.
  */
-function layoutBulletsMeasured(ctx, bullets, startY, maxEndY) {
+function layoutBulletsMeasured(ctx, bullets, startY, maxEndY, maxFont = 18, extraGap = 0) {
   if (!Array.isArray(bullets) || bullets.length === 0) {
     return { items: [], fontSize: 17, lineHeight: 23, endY: startY, overflowWarning: false };
   }
 
   const bulletIndent = 28; // Circle icon (19px) + 9px gap
 
-  for (let fontSize = 18; fontSize >= 12.5; fontSize -= 0.5) {
+  for (let fontSize = maxFont; fontSize >= 12.5; fontSize -= 0.5) {
     const lineHeight = Math.round(fontSize * 1.28);
-    const itemGap = bullets.length <= 4 ? (fontSize >= 16 ? 12 : 9) : (fontSize >= 16 ? 9 : 6);
+    const itemGap = (bullets.length <= 4 ? (fontSize >= 16 ? 12 : 9) : (fontSize >= 16 ? 9 : 6)) + extraGap;
     ctx.font = `600 ${fontSize}px 'Plus Jakarta Sans', Inter, sans-serif`;
 
     let y = startY;
@@ -719,7 +724,7 @@ function layoutBulletsMeasured(ctx, bullets, startY, maxEndY) {
     for (const rawBullet of bullets) {
       const lines = wrapTextMeasured(ctx, rawBullet, (subIdx) => {
         const probeY = y + (subIdx + 1) * lineHeight;
-        return Math.max(220, Math.min(395, getMaxContentWidthAtY(probeY)) - bulletIndent);
+        return Math.max(220, Math.min(activeGeom.maxTextColW, getMaxContentWidthAtY(probeY)) - bulletIndent);
       });
 
       // Preserve complete phrase by wrapping across lines without slicing words
@@ -753,7 +758,7 @@ function layoutBulletsMeasured(ctx, bullets, startY, maxEndY) {
   for (const rawBullet of bullets) {
     const lines = wrapTextMeasured(ctx, rawBullet, (subIdx) => {
       const probeY = y + (subIdx + 1) * lineHeight;
-      return Math.max(220, Math.min(395, getMaxContentWidthAtY(probeY)) - bulletIndent);
+      return Math.max(220, Math.min(activeGeom.maxTextColW, getMaxContentWidthAtY(probeY)) - bulletIndent);
     });
     placed.push({ lines, topY: y });
     y += lines.length * lineHeight + itemGap;
@@ -803,6 +808,27 @@ export function renderSignatureMarketingPoster1080({
 }) {
   ctx.save();
 
+  const isLandscape = width > height * 1.15;
+  const isStory = height >= width * 1.6;
+  const isPortrait = height > width * 1.1 && !isStory;
+  const leftX = isLandscape ? 48 : LEFT_X;
+  const circleCx = isLandscape ? Math.round(width * 0.82) : CIRCLE_CX;
+  const circleCy = isLandscape ? Math.round(height * 0.45) : (isStory ? Math.round(height * 0.47) : (isPortrait ? Math.round(height * 0.43) : CIRCLE_CY));
+  const circleROuter = isLandscape ? Math.round(Math.min(255, height * 0.41)) : CIRCLE_R_OUTER;
+  const circleRWhite = isLandscape ? Math.round(circleROuter * 0.885) : CIRCLE_R_WHITE;
+  const circleRPhoto = isLandscape ? Math.round(circleROuter * 0.856) : CIRCLE_R_PHOTO;
+  const maxTextColW = isLandscape ? 580 : (isStory ? 520 : (isPortrait ? 430 : 395));
+
+  const prevGeom = { ...activeGeom };
+  activeGeom = {
+    circleCx,
+    circleCy,
+    circleROuter,
+    leftX,
+    maxTextColW
+  };
+
+  try {
   // Resolve dynamic Key Services bullet section upfront so vertical spacing adapts cleanly
   const { heading: serviceHeading, bullets: serviceBullets } = buildSignatureServiceSection(post, post?.topic || '');
   const hasBullets = serviceBullets.length > 0;
@@ -811,16 +837,18 @@ export function renderSignatureMarketingPoster1080({
   ctx.fillStyle = '#FFFFFF';
   ctx.fillRect(0, 0, width, height);
 
-  // 2. ORANGE GEOMETRIC DIAGONAL SHAPES ON THE RIGHT
+  // 2. ORANGE GEOMETRIC DIAGONAL SHAPES ON THE RIGHT (Full-bleed for any aspect ratio)
+  const diagTopX = Math.round(width * 0.704);
+  const diagBotX = isLandscape ? Math.round(width * 0.56) : Math.round(width * 0.43);
   ctx.save();
   ctx.beginPath();
-  ctx.moveTo(760, 0);
-  ctx.lineTo(1080, 0);
-  ctx.lineTo(1080, 1080);
-  ctx.lineTo(465, 1080);
+  ctx.moveTo(diagTopX, 0);
+  ctx.lineTo(width, 0);
+  ctx.lineTo(width, height);
+  ctx.lineTo(diagBotX, height);
   ctx.closePath();
 
-  const mainGrad = ctx.createLinearGradient(760, 0, 1080, 1080);
+  const mainGrad = ctx.createLinearGradient(diagTopX, 0, width, height);
   mainGrad.addColorStop(0, '#EA6226');
   mainGrad.addColorStop(1, '#EE9132');
   ctx.fillStyle = mainGrad;
@@ -828,37 +856,37 @@ export function renderSignatureMarketingPoster1080({
 
   // Bottom diagonal facet
   ctx.beginPath();
-  ctx.moveTo(465, 1080);
-  ctx.lineTo(680, 1080);
-  ctx.lineTo(850, 780);
+  ctx.moveTo(diagBotX, height);
+  ctx.lineTo(Math.round(width * 0.63), height);
+  ctx.lineTo(Math.round(width * 0.787), Math.round(height * 0.722));
   ctx.closePath();
   ctx.fillStyle = 'rgba(242, 142, 43, 0.75)';
   ctx.fill();
 
   // Bottom-right corner facet
   ctx.beginPath();
-  ctx.moveTo(760, 1080);
-  ctx.lineTo(1080, 1080);
-  ctx.lineTo(1080, 840);
+  ctx.moveTo(Math.round(width * 0.704), height);
+  ctx.lineTo(width, height);
+  ctx.lineTo(width, Math.round(height * 0.778));
   ctx.closePath();
   ctx.fillStyle = 'rgba(217, 83, 30, 0.45)';
   ctx.fill();
 
   // Top-right corner accent facet
   ctx.beginPath();
-  ctx.moveTo(920, 0);
-  ctx.lineTo(1080, 0);
-  ctx.lineTo(1080, 180);
+  ctx.moveTo(Math.round(width * 0.852), 0);
+  ctx.lineTo(width, 0);
+  ctx.lineTo(width, Math.round(height * 0.167));
   ctx.closePath();
   ctx.fillStyle = 'rgba(244, 162, 97, 0.35)';
   ctx.fill();
   ctx.restore();
 
-  // 3. RIGHT-SIDE CIRCULAR PHOTO WITH CONCENTRIC RINGS (FIXED POSITION & SIZE)
+  // 3. RIGHT-SIDE CIRCULAR PHOTO WITH CONCENTRIC RINGS
   // Outer orange circular frame
   ctx.save();
   ctx.beginPath();
-  ctx.arc(CIRCLE_CX, CIRCLE_CY, CIRCLE_R_OUTER, 0, Math.PI * 2);
+  ctx.arc(circleCx, circleCy, circleROuter, 0, Math.PI * 2);
   ctx.fillStyle = '#EC7026';
   ctx.shadowColor = 'rgba(0, 0, 0, 0.08)';
   ctx.shadowBlur = 25;
@@ -869,7 +897,7 @@ export function renderSignatureMarketingPoster1080({
   // White inner border ring
   ctx.save();
   ctx.beginPath();
-  ctx.arc(CIRCLE_CX, CIRCLE_CY, CIRCLE_R_WHITE, 0, Math.PI * 2);
+  ctx.arc(circleCx, circleCy, circleRWhite, 0, Math.PI * 2);
   ctx.fillStyle = '#FFFFFF';
   ctx.fill();
   ctx.restore();
@@ -877,35 +905,31 @@ export function renderSignatureMarketingPoster1080({
   // Photo inside circular clipping mask with user pan/zoom & object-fit: cover
   ctx.save();
   ctx.beginPath();
-  ctx.arc(CIRCLE_CX, CIRCLE_CY, CIRCLE_R_PHOTO, 0, Math.PI * 2);
+  ctx.arc(circleCx, circleCy, circleRPhoto, 0, Math.PI * 2);
   ctx.clip();
 
   if (photoImg && photoImg.width > 0 && photoImg.height > 0) {
-    // Visible circular viewport on canvas: x in [554..1080], y in [185..973]
-    const visLeft = CIRCLE_CX - CIRCLE_R_PHOTO; // 554
-    const visRight = width;                     // 1080
-    const visTop = CIRCLE_CY - CIRCLE_R_PHOTO;  // 185
-    const visBottom = CIRCLE_CY + CIRCLE_R_PHOTO; // 973
-    const visW = visRight - visLeft;            // 526
-    const visH = visBottom - visTop;            // 788
-    const visCx = (visLeft + visRight) / 2;     // 817
-    const visCy = (visTop + visBottom) / 2;     // 579
+    const visLeft = circleCx - circleRPhoto;
+    const visRight = Math.min(width, circleCx + circleRPhoto);
+    const visTop = circleCy - circleRPhoto;
+    const visBottom = circleCy + circleRPhoto;
+    const visW = visRight - visLeft;
+    const visH = visBottom - visTop;
+    const visCx = (visLeft + visRight) / 2;
+    const visCy = (visTop + visBottom) / 2;
 
     const userZoom = Math.max(1.0, Math.min(2.5, Number(post?.imageScale) || 1.0));
     const userPanX = Math.max(-100, Math.min(100, Number(post?.imageX) || 0));
     const userPanY = Math.max(-100, Math.min(100, Number(post?.imageY) || 0));
 
-    // Cover entire visible circular window (preserving object-fit: cover)
     const baseCoverScale = Math.max(visW / photoImg.width, visH / photoImg.height);
     const finalScale = baseCoverScale * userZoom;
     const pw = photoImg.width * finalScale;
     const ph = photoImg.height * finalScale;
 
-    // Default focal placement centers subject inside the visible circular viewport
     const basePx = visCx - pw / 2;
     const basePy = visCy - ph / 2;
 
-    // Maximum pan range while guaranteeing image edges never leave visible bounds (zero gaps)
     const maxShiftRight = Math.max(0, visLeft - basePx);
     const maxShiftLeft = Math.max(0, (basePx + pw) - visRight);
     const maxShiftDown = Math.max(0, visTop - basePy);
@@ -922,19 +946,19 @@ export function renderSignatureMarketingPoster1080({
   } else {
     ctx.fillStyle = '#F1F5F9';
     ctx.fillRect(
-      CIRCLE_CX - CIRCLE_R_PHOTO,
-      CIRCLE_CY - CIRCLE_R_PHOTO,
-      CIRCLE_R_PHOTO * 2,
-      CIRCLE_R_PHOTO * 2
+      circleCx - circleRPhoto,
+      circleCy - circleRPhoto,
+      circleRPhoto * 2,
+      circleRPhoto * 2
     );
   }
   ctx.restore();
 
   // 4. BRAND LOGO (Upper-Left, strictly from Brand Settings)
-  const logoX = LEFT_X;
-  const logoY = hasBullets ? 52 : 58;
-  const maxLogoW = 250;
-  const maxLogoH = 66;
+  const logoX = leftX;
+  const logoY = isLandscape ? 26 : (hasBullets ? 52 : 58);
+  const maxLogoW = isLandscape ? 210 : 250;
+  const maxLogoH = isLandscape ? 48 : 66;
   const hasBrandLogo = brand && typeof brand.logoUrl === 'string' ? brand.logoUrl.trim().length > 0 : Boolean(logoImg);
 
   if (hasBrandLogo && logoImg && logoImg.width > 0 && logoImg.height > 0) {
@@ -951,24 +975,28 @@ export function renderSignatureMarketingPoster1080({
       ? { line1: post.headlineLine1, line2: post.headlineLine2 || '', line3: post.headlineLine3 }
       : splitHeadline3Lines(headline);
 
-  const headlineStartY = hasBullets ? 158 : 212;
-  const headlineMaxEndY = hasBullets ? 356 : 472;
-  const headlineLayout = layoutHeadlineMeasured(ctx, headlineTiers, headlineStartY, headlineMaxEndY, hasBullets);
+  const headlineStartY = isLandscape ? 92 : (isStory ? 210 : (hasBullets ? 158 : 212));
+  const headlineMaxEndY = isLandscape ? 210 : (isStory ? 495 : (hasBullets ? 356 : 472));
+  const headlineLayout = layoutHeadlineMeasured(ctx, headlineTiers, headlineStartY, headlineMaxEndY, hasBullets || isLandscape);
 
   ctx.textAlign = 'left';
   ctx.textBaseline = 'alphabetic';
   for (const item of headlineLayout.lines) {
     ctx.font = item.font;
     ctx.fillStyle = item.color;
-    ctx.fillText(item.text, LEFT_X, item.baselineY);
+    ctx.fillText(item.text, leftX, item.baselineY);
   }
 
   // 6. SHORT HORIZONTAL ORANGE DIVIDER (PROPERLY FILLED)
-  const dividerY = hasBullets
-    ? Math.min(Math.max(headlineLayout.endY + 14, 300), 374)
-    : Math.min(Math.max(headlineLayout.endY + 22, 425), 500);
+  const dividerY = isLandscape
+    ? Math.min(Math.max(headlineLayout.endY + 10, 175), 224)
+    : (isStory
+      ? Math.min(Math.max(headlineLayout.endY + 20, 380), 515)
+      : (hasBullets
+        ? Math.min(Math.max(headlineLayout.endY + 14, 300), 374)
+        : Math.min(Math.max(headlineLayout.endY + 22, 425), 500)));
   ctx.save();
-  drawRoundRect(ctx, LEFT_X, dividerY, 126, 5, 2.5);
+  drawRoundRect(ctx, leftX, dividerY, isLandscape ? 96 : 126, 5, 2.5);
   ctx.fillStyle = '#EC802E';
   ctx.fill();
   ctx.restore();
@@ -983,48 +1011,54 @@ export function renderSignatureMarketingPoster1080({
     descText = '';
   }
 
-  const descStartY = dividerY + (hasBullets ? 16 : 26);
-  const maxDescEndY = hasBullets ? Math.min(descStartY + 106, 498) : 668;
-  const descLayout = layoutDescriptionMeasured(ctx, descText, descStartY, maxDescEndY, hasBullets ? 18 : 21);
+  const descStartY = dividerY + (isLandscape ? 10 : (isStory ? 28 : (hasBullets ? 16 : 26)));
+  const maxDescEndY = isLandscape
+    ? Math.min(descStartY + 72, 298)
+    : (isStory
+      ? Math.min(descStartY + 170, 720)
+      : (hasBullets ? Math.min(descStartY + 106, 498) : 668));
+  const descLayout = layoutDescriptionMeasured(ctx, descText, descStartY, maxDescEndY, isLandscape ? 17 : (isStory ? 23 : (hasBullets ? 18 : 21)));
 
   ctx.fillStyle = '#4B5563';
   ctx.font = `400 ${descLayout.fontSize}px 'Plus Jakarta Sans', Inter, sans-serif`;
   ctx.textAlign = 'left';
   ctx.textBaseline = 'alphabetic';
   for (let i = 0; i < descLayout.lines.length; i++) {
-    ctx.fillText(descLayout.lines[i], LEFT_X, descStartY + (i + 1) * descLayout.lineHeight - 4);
+    ctx.fillText(descLayout.lines[i], leftX, descStartY + (i + 1) * descLayout.lineHeight - 4);
   }
 
-  // 7B. DYNAMIC KEY SERVICES BULLET SECTION (Phase 8.3 — 4–5 concise topic-relevant points)
+  // 7B. DYNAMIC KEY SERVICES BULLET SECTION
   let contentBottomY = descLayout.endY;
-  const ctaBtnH = hasBullets ? 54 : 56;
-  const maxBulletsBottomY = 782; // Leaves clean breathing room above CTA (<=802), Website (~882), Contact (940)
+  const ctaBtnH = isLandscape ? 44 : (isStory ? 64 : (hasBullets ? 54 : 56));
+  const maxBulletsBottomY = isLandscape ? (height - 148) : (isStory ? 1180 : (isPortrait ? Math.round(height * 0.72) : 782));
 
   if (hasBullets) {
-    const headingY = descLayout.endY + 32;
+    const headingY = descLayout.endY + (isLandscape ? 18 : (isStory ? 44 : 32));
 
-    // Section heading (WHAT WE OFFER / KEY SERVICES / OUR CAPABILITIES / WHY CHOOSE THIS SOLUTION)
     ctx.save();
     ctx.fillStyle = '#E86A17';
-    ctx.font = "800 15px 'Plus Jakarta Sans', Inter, sans-serif";
+    ctx.font = `800 ${isLandscape ? 13 : (isStory ? 17 : 15)}px 'Plus Jakarta Sans', Inter, sans-serif`;
     ctx.textAlign = 'left';
     ctx.textBaseline = 'alphabetic';
     const headingUpper = serviceHeading.toUpperCase();
-    const maxHeadW = Math.min(395, getMaxContentWidthAtY(headingY));
+    const maxHeadW = Math.min(maxTextColW, getMaxContentWidthAtY(headingY));
     if (ctx.measureText(headingUpper).width > maxHeadW) {
       ctx.font = "800 13.5px 'Plus Jakarta Sans', Inter, sans-serif";
     }
-    let hx = LEFT_X;
+    let hx = leftX;
     for (let i = 0; i < headingUpper.length; i++) {
       const ch = headingUpper[i];
-      if (hx + ctx.measureText(ch).width > LEFT_X + maxHeadW) break;
+      if (hx + ctx.measureText(ch).width > leftX + maxHeadW) break;
       ctx.fillText(ch, hx, headingY);
       hx += ctx.measureText(ch).width + 0.9;
     }
     ctx.restore();
 
-    const bulletsStartY = headingY + 18;
-    const bulletsLayout = layoutBulletsMeasured(ctx, serviceBullets, bulletsStartY, maxBulletsBottomY);
+    const bulletsStartY = headingY + (isLandscape ? 10 : (isStory ? 28 : 18));
+    const bulletsForLayout = serviceBullets;
+    const bulletMaxFont = isStory ? 23 : (isPortrait ? 18 : 18);
+    const bulletExtraGap = isStory ? 18 : (isPortrait ? 14 : 0);
+    const bulletsLayout = layoutBulletsMeasured(ctx, bulletsForLayout, bulletsStartY, maxBulletsBottomY, bulletMaxFont, bulletExtraGap);
 
     ctx.textAlign = 'left';
     ctx.textBaseline = 'alphabetic';
@@ -1032,67 +1066,70 @@ export function renderSignatureMarketingPoster1080({
       const firstLineBaseline = item.topY + bulletsLayout.fontSize;
       const iconCy = firstLineBaseline - bulletsLayout.fontSize * 0.34;
       const iconR = bulletsLayout.fontSize >= 16 ? 9 : 8;
-      drawOrangeCheckBullet(ctx, LEFT_X + iconR, iconCy, iconR);
+      drawOrangeCheckBullet(ctx, leftX + iconR, iconCy, iconR);
 
       ctx.fillStyle = '#2D2A27';
       ctx.font = `600 ${bulletsLayout.fontSize}px 'Plus Jakarta Sans', Inter, sans-serif`;
       for (let li = 0; li < item.lines.length; li++) {
         const baselineY = item.topY + li * bulletsLayout.lineHeight + bulletsLayout.fontSize;
-        ctx.fillText(item.lines[li], LEFT_X + bulletsLayout.bulletIndent, baselineY);
+        ctx.fillText(item.lines[li], leftX + bulletsLayout.bulletIndent, baselineY);
       }
     }
 
     contentBottomY = bulletsLayout.endY;
   }
 
-  // 8. CONTEXTUAL ORANGE ROUNDED CTA PILL BUTTON (PROPERLY FILLED + DYNAMIC FIT)
+  // 8. CONTEXTUAL ORANGE ROUNDED CTA PILL BUTTON
   const ctaText = String(post?.cta || post?.ctaText || '').trim();
-  const ctaY = hasBullets
-    ? Math.min(Math.max(contentBottomY + 24, 742), 802)
-    : Math.min(Math.max(descLayout.endY + 30, 684), 736);
+  const ctaY = isLandscape
+    ? Math.min(height - 118, Math.max(contentBottomY + 14, 430))
+    : (isStory
+      ? Math.min(height - 540, Math.max(contentBottomY + 64, 1020))
+      : (isPortrait
+        ? Math.min(height - 260, Math.max(contentBottomY + 56, Math.round(height * 0.65)))
+        : (hasBullets
+          ? Math.min(Math.max(contentBottomY + 24, 742), 802)
+          : Math.min(Math.max(descLayout.endY + 30, 684), 736))));
 
   if (ctaText) {
-    const maxBtnW = Math.min(395, getMaxContentWidthAtY(ctaY + ctaBtnH / 2));
+    const maxBtnW = Math.min(maxTextColW, getMaxContentWidthAtY(ctaY + ctaBtnH / 2));
 
-    // Dynamically fit CTA font size so long CTA text never clips or touches the orange ring
-    let ctaFontSize = 19;
+    let ctaFontSize = isLandscape ? 16 : 19;
     let ctaTextW = 0;
-    while (ctaFontSize >= 14) {
+    while (ctaFontSize >= 13) {
       ctx.font = `700 ${ctaFontSize}px 'Plus Jakarta Sans', Inter, sans-serif`;
       ctaTextW = ctx.measureText(ctaText).width;
       if (ctaTextW + 84 <= maxBtnW) break;
       ctaFontSize -= 1;
     }
 
-    const ctaBtnW = Math.min(maxBtnW, Math.max(210, Math.round(ctaTextW + 84)));
+    const ctaBtnW = Math.min(maxBtnW, Math.max(200, Math.round(ctaTextW + 84)));
 
     ctx.save();
     ctx.shadowColor = 'rgba(232, 106, 23, 0.34)';
     ctx.shadowBlur = 16;
     ctx.shadowOffsetY = 5;
 
-    const ctaGrad = ctx.createLinearGradient(LEFT_X, ctaY, LEFT_X + ctaBtnW, ctaY);
+    const ctaGrad = ctx.createLinearGradient(leftX, ctaY, leftX + ctaBtnW, ctaY);
     ctaGrad.addColorStop(0, '#F38426');
     ctaGrad.addColorStop(1, '#E86A17');
 
-    drawRoundRect(ctx, LEFT_X, ctaY, ctaBtnW, ctaBtnH, ctaBtnH / 2);
+    drawRoundRect(ctx, leftX, ctaY, ctaBtnW, ctaBtnH, ctaBtnH / 2);
     ctx.fillStyle = ctaGrad;
     ctx.fill();
     ctx.restore();
 
-    // CTA Label
     ctx.fillStyle = '#FFFFFF';
     ctx.font = `700 ${ctaFontSize}px 'Plus Jakarta Sans', Inter, sans-serif`;
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
-    ctx.fillText(ctaText, LEFT_X + 26, ctaY + ctaBtnH / 2 + 1);
+    ctx.fillText(ctaText, leftX + 24, ctaY + ctaBtnH / 2 + 1);
 
-    // Circular Arrow Badge on right of pill
-    const arrowCx = LEFT_X + ctaBtnW - 28;
+    const arrowCx = leftX + ctaBtnW - 26;
     const arrowCy = ctaY + ctaBtnH / 2;
     ctx.save();
     ctx.beginPath();
-    ctx.arc(arrowCx, arrowCy, 14, 0, Math.PI * 2);
+    ctx.arc(arrowCx, arrowCy, 13, 0, Math.PI * 2);
     ctx.fillStyle = 'rgba(255, 255, 255, 0.24)';
     ctx.fill();
 
@@ -1110,68 +1147,236 @@ export function renderSignatureMarketingPoster1080({
     ctx.restore();
   }
 
-  // 9. WEBSITE DIRECTLY BELOW CTA (Strictly from Brand Settings — renders NOTHING if missing/empty)
+  // 9. WEBSITE DIRECTLY BELOW CTA
   const website = String(brand?.websiteUrl ?? '').trim();
-  if (website) {
-    const webGap = hasBullets ? 26 : 34;
-    const webY = ctaText ? Math.min(ctaY + ctaBtnH + webGap, 892) : Math.max(contentBottomY + 34, 720);
-    const maxWebW = Math.min(395, getMaxContentWidthAtY(webY));
-    let webFontSize = hasBullets ? 19 : 21;
-    ctx.font = `600 ${webFontSize}px 'Plus Jakarta Sans', Inter, sans-serif`;
-    while (webFontSize > 15 && ctx.measureText(website).width > maxWebW) {
-      webFontSize -= 1;
-      ctx.font = `600 ${webFontSize}px 'Plus Jakarta Sans', Inter, sans-serif`;
+  const phone = String(brand?.phone ?? '').trim();
+
+  if (isLandscape) {
+    // Compact horizontal contact ("GET IN CONTACT" + phone) + website bar at bottom-left on Landscape
+    const footY = height - 48;
+    ctx.save();
+    if (phone) {
+      const iconD = 38;
+      const iconY = footY - iconD / 2;
+      ctx.beginPath();
+      ctx.arc(leftX + iconD / 2, footY, iconD / 2, 0, Math.PI * 2);
+      ctx.fillStyle = '#FFF3EB';
+      ctx.fill();
+      ctx.strokeStyle = '#EC802E';
+      ctx.lineWidth = 1.8;
+      ctx.stroke();
+      drawPhoneHandset(ctx, leftX + 11, iconY + 11, 16, '#EC802E');
+
+      const textX = leftX + iconD + 12;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'alphabetic';
+      ctx.fillStyle = '#666666';
+      ctx.font = "700 10.5px 'Plus Jakarta Sans', Inter, sans-serif";
+      const labelStr = 'GET IN CONTACT';
+      let lx = textX;
+      for (let i = 0; i < labelStr.length; i++) {
+        ctx.fillText(labelStr[i], lx, footY - 4);
+        lx += ctx.measureText(labelStr[i]).width + 1.1;
+      }
+
+      ctx.fillStyle = '#2D2A27';
+      ctx.font = "800 18px 'Plus Jakarta Sans', Inter, sans-serif";
+      ctx.fillText(phone, textX, footY + 15);
     }
-    ctx.fillStyle = '#2D2A27';
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(website, LEFT_X, webY);
+    if (website) {
+      const webX = phone ? leftX + 252 : leftX;
+      ctx.fillStyle = '#4B5563';
+      ctx.font = "600 15.5px 'Plus Jakarta Sans', Inter, sans-serif";
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(website, webX, footY + 2);
+    }
+    ctx.restore();
+  } else {
+    if (website) {
+      const webGap = isStory ? 34 : (hasBullets ? 26 : 34);
+      const webY = ctaText
+        ? Math.min(ctaY + ctaBtnH + webGap, height - 188)
+        : Math.max(contentBottomY + 34, height - 360);
+      const maxWebW = Math.min(maxTextColW, getMaxContentWidthAtY(webY));
+      let webFontSize = isStory ? 22 : (hasBullets ? 19 : 21);
+      ctx.font = `600 ${webFontSize}px 'Plus Jakarta Sans', Inter, sans-serif`;
+      while (webFontSize > 15 && ctx.measureText(website).width > maxWebW) {
+        webFontSize -= 1;
+        ctx.font = `600 ${webFontSize}px 'Plus Jakarta Sans', Inter, sans-serif`;
+      }
+      ctx.fillStyle = '#2D2A27';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(website, leftX, webY);
+    }
+
+    // 10. CONTACT PHONE BLOCK AT BOTTOM-LEFT
+    const storyCardH = 260;
+    const storyCardTop = Math.min(height - 430, Math.max((ctaText ? ctaY + ctaBtnH + 110 : contentBottomY + 110), 1440));
+    if (phone) {
+      const contactY = isStory ? Math.min(height - 118, storyCardTop + storyCardH + 46) : (isPortrait ? height - 132 : (hasBullets ? 940 : 928));
+      const phoneIconX = leftX;
+      const phoneIconY = contactY;
+      const phoneIconD = 52;
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(phoneIconX + phoneIconD / 2, phoneIconY + phoneIconD / 2, phoneIconD / 2, 0, Math.PI * 2);
+      ctx.fillStyle = '#FFF3EB';
+      ctx.fill();
+      ctx.strokeStyle = '#EC802E';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      drawPhoneHandset(ctx, phoneIconX + 15, phoneIconY + 15, 22, '#EC802E');
+      ctx.restore();
+
+      const textX = phoneIconX + phoneIconD + 14;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'alphabetic';
+
+      ctx.fillStyle = '#666666';
+      ctx.font = "700 13px 'Plus Jakarta Sans', Inter, sans-serif";
+      const labelStr = 'GET IN CONTACT';
+      let lx = textX;
+      for (let i = 0; i < labelStr.length; i++) {
+        ctx.fillText(labelStr[i], lx, contactY + 20);
+        lx += ctx.measureText(labelStr[i]).width + 1.5;
+      }
+
+      const maxPhoneW = Math.min(340, getMaxContentWidthAtY(contactY + 48) - (phoneIconD + 14));
+      let phoneFontSize = 26;
+      ctx.font = `800 ${phoneFontSize}px 'Plus Jakarta Sans', Inter, sans-serif`;
+      while (phoneFontSize > 18 && ctx.measureText(phone).width > maxPhoneW) {
+        phoneFontSize -= 1;
+        ctx.font = `800 ${phoneFontSize}px 'Plus Jakarta Sans', Inter, sans-serif`;
+      }
+      ctx.fillStyle = '#2D2A27';
+      ctx.fillText(phone, textX, contactY + 48);
+    }
   }
 
-  // 10. CONTACT PHONE BLOCK AT BOTTOM-LEFT (Strictly from Brand Settings — renders NOTHING if missing/empty)
-  const phone = String(brand?.phone ?? '').trim();
-  if (phone) {
-    const contactY = hasBullets ? 940 : 928;
-    const phoneIconX = LEFT_X;
-    const phoneIconY = contactY;
-    const phoneIconD = 52;
+  // 11. CATEGORY-AWARE SECONDARY CONTENT CARD
+  const catLower = String(post?.category || post?.detected_category || 'services').toLowerCase();
+  const cardX = isLandscape ? 685 : (isStory ? leftX : 474);
+  const cardY = isLandscape
+    ? (height - 118)
+    : (isStory
+      ? Math.min(height - 430, Math.max((ctaText ? ctaY + ctaBtnH + 110 : contentBottomY + 110), 1440))
+      : (isPortrait ? height - 266 : 804));
+  const cardW = isLandscape ? (width - 720) : (isStory ? (width - leftX * 2) : (width - 528));
+  const cardH = isLandscape ? 98 : (isStory ? 260 : 198);
 
+  let secKicker = 'WHY IT MATTERS';
+  let secTitle = '';
+  let secChips = [];
+
+  if (catLower === 'product') {
+    secKicker = 'PRODUCT HIGHLIGHTS';
+    secTitle = String(post?.secondaryMessage || post?.keyMessage || post?.tagline || '').trim();
+    const feats = Array.isArray(post?.features) && post.features.length > 0
+      ? post.features.map(f => (typeof f === 'object' ? (f.title || f.desc || '') : String(f)))
+      : (Array.isArray(post?.poster_content?.badges) ? post.poster_content.badges : []);
+    secChips = feats.map(s => String(s).trim()).filter(Boolean).slice(0, 3);
+  } else if (catLower === 'education') {
+    secKicker = 'LEARNING OUTCOMES';
+    secTitle = String(post?.secondaryMessage || post?.keyMessage || '').trim();
+    const pillars = Array.isArray(post?.pillars) && post.pillars.length > 0
+      ? post.pillars
+      : (Array.isArray(post?.poster_content?.badges) ? post.poster_content.badges : []);
+    secChips = pillars.map(s => String(s).trim()).filter(Boolean).slice(0, 3);
+  } else if (catLower === 'career-roadmap') {
+    secKicker = 'ENGINEERING JOURNEY';
+    secTitle = String(post?.secondaryMessage || post?.keyMessage || '').trim();
+    const stages = Array.isArray(post?.stages) && post.stages.length > 0
+      ? post.stages.map(s => s?.role || s?.title || '').filter(Boolean)
+      : (Array.isArray(post?.poster_content?.badges) ? post.poster_content.badges : []);
+    secChips = stages.map(s => String(s).trim()).filter(Boolean).slice(0, 3);
+  } else if (catLower === 'knowledge') {
+    secKicker = 'KEY TAKEAWAY';
+    secTitle = String(post?.secondaryMessage || post?.keyMessage || post?.quote || '').trim();
+    secChips = (Array.isArray(post?.poster_content?.badges) ? post.poster_content.badges : []).slice(0, 3);
+  } else {
+    // services
+    secKicker = 'PROBLEM → SOLUTION → BENEFIT';
+    secTitle = String(post?.secondaryMessage || post?.keyMessage || post?.quote || '').trim();
+    secChips = (Array.isArray(post?.poster_content?.badges) ? post.poster_content.badges : []).slice(0, 3);
+  }
+
+  if (secTitle || secChips.length > 0) {
     ctx.save();
-    ctx.beginPath();
-    ctx.arc(phoneIconX + phoneIconD / 2, phoneIconY + phoneIconD / 2, phoneIconD / 2, 0, Math.PI * 2);
-    ctx.fillStyle = '#FFF3EB';
+    drawRoundRect(ctx, cardX, cardY, cardW, cardH, isLandscape ? 16 : 20);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.96)';
+    ctx.shadowColor = 'rgba(15, 23, 42, 0.14)';
+    ctx.shadowBlur = 22;
+    ctx.shadowOffsetY = 6;
     ctx.fill();
-    ctx.strokeStyle = '#EC802E';
-    ctx.lineWidth = 2;
-    ctx.stroke();
-
-    drawPhoneHandset(ctx, phoneIconX + 15, phoneIconY + 15, 22, '#EC802E');
     ctx.restore();
 
-    const textX = phoneIconX + phoneIconD + 14;
+    ctx.save();
+    const barPad = isLandscape ? 14 : 22;
+    drawRoundRect(ctx, cardX + (isLandscape ? 14 : 18), cardY + barPad, isLandscape ? 5 : 6, cardH - barPad * 2, 3);
+    ctx.fillStyle = '#E86A17';
+    ctx.fill();
+
+    const cardPadX = cardX + (isLandscape ? 30 : 38);
+    ctx.font = `800 ${isLandscape ? 11 : (isStory ? 15 : 13.5)}px 'Plus Jakarta Sans', Inter, sans-serif`;
+    ctx.fillStyle = '#E86A17';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'alphabetic';
+    ctx.fillText(secKicker, cardPadX, cardY + (isLandscape ? 26 : (isStory ? 50 : 44)));
 
-    // Label: GET IN CONTACT
-    ctx.fillStyle = '#666666';
-    ctx.font = "700 13px 'Plus Jakarta Sans', Inter, sans-serif";
-    const labelStr = 'GET IN CONTACT';
-    let lx = textX;
-    for (let i = 0; i < labelStr.length; i++) {
-      ctx.fillText(labelStr[i], lx, contactY + 20);
-      lx += ctx.measureText(labelStr[i]).width + 1.5;
+    const secTitleFont = isLandscape ? 14.5 : (isStory ? 22 : 19);
+    const secLineH = isLandscape ? 19 : (isStory ? 31 : 27);
+    let textY = cardY + (isLandscape ? 49 : (isStory ? 90 : 82));
+    if (secTitle) {
+      ctx.font = `600 ${secTitleFont}px 'Plus Jakarta Sans', Inter, sans-serif`;
+      ctx.fillStyle = '#1F2937';
+      const words = secTitle.replace(/^["']|["']$/g, '').split(/\s+/);
+      const lines = [];
+      let cur = words[0] || '';
+      for (let i = 1; i < words.length; i++) {
+        const cand = `${cur} ${words[i]}`;
+        if (ctx.measureText(cand).width <= cardW - (isLandscape ? 48 : 64)) cur = cand;
+        else { lines.push(cur); cur = words[i]; }
+      }
+      if (cur) lines.push(cur);
+      const renderedLines = lines.slice(0, isLandscape ? 2 : 3);
+      if (!isStory && !isLandscape && renderedLines.length === 1) {
+        textY = cardY + 86;
+      }
+      renderedLines.forEach((ln) => {
+        ctx.fillText(ln, cardPadX, textY);
+        textY += secLineH;
+      });
     }
 
-    // Phone Number from Brand Settings
-    const maxPhoneW = Math.min(340, getMaxContentWidthAtY(contactY + 48) - (phoneIconD + 14));
-    let phoneFontSize = 26;
-    ctx.font = `800 ${phoneFontSize}px 'Plus Jakarta Sans', Inter, sans-serif`;
-    while (phoneFontSize > 18 && ctx.measureText(phone).width > maxPhoneW) {
-      phoneFontSize -= 1;
-      ctx.font = `800 ${phoneFontSize}px 'Plus Jakarta Sans', Inter, sans-serif`;
+    if (secChips.length > 0) {
+      let cxChip = cardPadX;
+      const chipH = isLandscape ? 22 : (isStory ? 36 : 32);
+      const chipY = isLandscape
+        ? Math.max(textY + 2, cardY + cardH - 32)
+        : Math.max(textY + (isStory ? 14 : 10), cardY + cardH - (isStory ? 62 : 54));
+      if (!isLandscape || chipY + chipH <= cardY + cardH - 6) {
+        ctx.font = `700 ${isLandscape ? 11 : (isStory ? 15 : 13.5)}px 'Plus Jakarta Sans', Inter, sans-serif`;
+        for (const chip of secChips) {
+          const chipW = Math.min(isLandscape ? 140 : (isStory ? 220 : 190), Math.ceil(ctx.measureText(chip).width + (isLandscape ? 18 : (isStory ? 28 : 24))));
+          if (cxChip + chipW > cardX + cardW - 14) break;
+          drawRoundRect(ctx, cxChip, chipY, chipW, chipH, chipH / 2);
+          ctx.fillStyle = '#FFF3EB';
+          ctx.fill();
+          ctx.fillStyle = '#C2410C';
+          ctx.fillText(chip, cxChip + (isLandscape ? 9 : (isStory ? 14 : 12)), chipY + (isLandscape ? 15 : (isStory ? 23 : 21)));
+          cxChip += chipW + (isLandscape ? 8 : 10);
+        }
+      }
     }
-    ctx.fillStyle = '#2D2A27';
-    ctx.fillText(phone, textX, contactY + 48);
+    ctx.restore();
+  }
+
+  } finally {
+    activeGeom = prevGeom;
   }
 
   ctx.restore();

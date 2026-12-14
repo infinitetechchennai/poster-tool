@@ -27,13 +27,25 @@ const FOOTER_H = 112;
 const SAFETY_GAP = 36;
 const MAX_CONTENT_Y = 620;
 
+let activeHiringGeom = {
+  leftX: LEFT_X,
+  circleCx: CIRCLE_CX,
+  circleCy: CIRCLE_CY,
+  circleROuter: CIRCLE_R_OUTER,
+  maxTitleW: 468,
+  maxTitleEndY: 368,
+  maxTitleFont: 60
+};
+
 function getMaxLeftWidthAtY(y) {
-  const dy = y - CIRCLE_CY;
-  if (Math.abs(dy) >= CIRCLE_R_OUTER + 16) {
-    return y < CIRCLE_CY ? 540 : 468;
+  const dy = y - activeHiringGeom.circleCy;
+  if (Math.abs(dy) >= activeHiringGeom.circleROuter + 16) {
+    return y < activeHiringGeom.circleCy
+      ? Math.max(activeHiringGeom.maxTitleW, 540)
+      : activeHiringGeom.maxTitleW;
   }
-  const ringLeftX = CIRCLE_CX - Math.sqrt(CIRCLE_R_OUTER * CIRCLE_R_OUTER - dy * dy);
-  return Math.max(300, Math.floor(ringLeftX - LEFT_X - SAFETY_GAP));
+  const ringLeftX = activeHiringGeom.circleCx - Math.sqrt(activeHiringGeom.circleROuter * activeHiringGeom.circleROuter - dy * dy);
+  return Math.max(300, Math.floor(ringLeftX - activeHiringGeom.leftX - SAFETY_GAP));
 }
 
 function wrapTextMeasured(ctx, text, getWidthForLineIdx) {
@@ -58,22 +70,22 @@ function wrapTextMeasured(ctx, text, getWidthForLineIdx) {
 
 function layoutJobTitleMeasured(ctx, rawTitle, startY = 214) {
   const title = String(rawTitle || 'OPEN POSITION').toUpperCase().replace(/\s+/g, ' ').trim();
-  const MAX_END_Y = 368;
+  const MAX_END_Y = activeHiringGeom.maxTitleEndY;
 
-  for (let fontSize = 60; fontSize >= 34; fontSize -= 2) {
+  for (let fontSize = activeHiringGeom.maxTitleFont; fontSize >= 28; fontSize -= 2) {
     const lineStep = Math.round(fontSize * 1.07);
     ctx.font = `900 ${fontSize}px 'Plus Jakarta Sans', Inter, sans-serif`;
 
     const lines = wrapTextMeasured(ctx, title, (idx) => {
       const topY = startY + idx * lineStep;
       const botY = topY + fontSize;
-      return Math.min(468, getMaxLeftWidthAtY(topY), getMaxLeftWidthAtY(botY));
+      return Math.min(activeHiringGeom.maxTitleW, getMaxLeftWidthAtY(topY), getMaxLeftWidthAtY(botY));
     });
 
     const totalH = lines.length * lineStep;
     const fitsAllWidths = lines.every((l, idx) => {
       const botY = startY + idx * lineStep + fontSize;
-      return ctx.measureText(l).width <= Math.min(468, getMaxLeftWidthAtY(botY));
+      return ctx.measureText(l).width <= Math.min(activeHiringGeom.maxTitleW, getMaxLeftWidthAtY(botY));
     });
 
     if (lines.length <= 3 && startY + totalH <= MAX_END_Y && fitsAllWidths) {
@@ -301,44 +313,69 @@ export function renderHiringMasterPoster1080({
 }) {
   ctx.save();
 
+  const isLandscape = width > height * 1.15;
+  const isStory = height >= width * 1.6;
+  const isPortrait = height > width * 1.1 && !isStory;
+  const leftX = isLandscape ? 48 : LEFT_X;
+  const footerH = isLandscape ? 54 : FOOTER_H;
+  const footerY = height - footerH;
+  const circleCx = isLandscape ? Math.round(width * 0.80) : CIRCLE_CX;
+  const circleCy = isLandscape ? Math.round(footerY * 0.40) : (isStory ? Math.round(height * 0.47) : (isPortrait ? Math.round(height * 0.44) : CIRCLE_CY));
+  const circleROuter = isLandscape ? Math.round(Math.min(168, footerY * 0.29)) : CIRCLE_R_OUTER;
+  const circleRWhite = isLandscape ? Math.round(circleROuter * 0.905) : CIRCLE_R_WHITE;
+  const circleRPhoto = isLandscape ? Math.round(circleROuter * 0.87) : CIRCLE_R_PHOTO;
+  const maxContentY = isLandscape ? footerY - 76 : (isStory ? footerY - 460 : (isPortrait ? footerY - 270 : MAX_CONTENT_Y));
+
+  const prevHiringGeom = { ...activeHiringGeom };
+  activeHiringGeom = {
+    leftX,
+    circleCx,
+    circleCy,
+    circleROuter,
+    maxTitleW: isLandscape ? 640 : (isStory ? 640 : 468),
+    maxTitleEndY: isLandscape ? 205 : (isStory ? 470 : 368),
+    maxTitleFont: isLandscape ? 46 : 60
+  };
+
+  try {
   // 1. CLEAN WHITE BACKGROUND
   ctx.fillStyle = '#FFFFFF';
   ctx.fillRect(0, 0, width, height);
 
-  // 2. RIGHT-SIDE GEOMETRIC TEAL / PALE-MINT ACCENTS (Preserved approved design)
+  // 2. RIGHT-SIDE GEOMETRIC TEAL / PALE-MINT ACCENTS (Full-bleed for any aspect ratio)
   ctx.save();
   ctx.beginPath();
-  ctx.moveTo(618, 0);
-  ctx.lineTo(1080, 0);
-  ctx.lineTo(1080, FOOTER_Y);
-  ctx.lineTo(740, FOOTER_Y);
+  ctx.moveTo(Math.round(width * 0.572), 0);
+  ctx.lineTo(width, 0);
+  ctx.lineTo(width, footerY);
+  ctx.lineTo(Math.round(width * 0.685), footerY);
   ctx.closePath();
   ctx.fillStyle = '#EDF8F7';
   ctx.fill();
 
   ctx.beginPath();
-  ctx.moveTo(746, 0);
-  ctx.lineTo(1080, 0);
-  ctx.lineTo(1080, 345);
-  ctx.lineTo(918, 446);
+  ctx.moveTo(Math.round(width * 0.691), 0);
+  ctx.lineTo(width, 0);
+  ctx.lineTo(width, Math.round(footerY * 0.356));
+  ctx.lineTo(Math.round(width * 0.85), Math.round(footerY * 0.461));
   ctx.closePath();
   ctx.fillStyle = '#018A83';
   ctx.fill();
 
   ctx.beginPath();
-  ctx.moveTo(925, FOOTER_Y);
-  ctx.lineTo(1080, FOOTER_Y);
-  ctx.lineTo(1080, 840);
+  ctx.moveTo(Math.round(width * 0.856), footerY);
+  ctx.lineTo(width, footerY);
+  ctx.lineTo(width, Math.round(footerY * 0.868));
   ctx.closePath();
   ctx.fillStyle = 'rgba(1, 138, 131, 0.12)';
   ctx.fill();
   ctx.restore();
 
   // 3. TOP-LEFT INFINITETECH AI LOGO (Strictly from Brand Settings)
-  const logoX = LEFT_X;
-  const logoY = 44;
-  const maxLogoW = 240;
-  const maxLogoH = 64;
+  const logoX = leftX;
+  const logoY = isLandscape ? 20 : (isStory ? 52 : 44);
+  const maxLogoW = isLandscape ? 200 : 240;
+  const maxLogoH = isLandscape ? 44 : 64;
   const hasBrandLogo = brand && typeof brand.logoUrl === 'string'
     ? brand.logoUrl.trim().length > 0
     : Boolean(logoImg);
@@ -349,12 +386,12 @@ export function renderHiringMasterPoster1080({
   }
 
   // 4. FIXED RECRUITMENT LABEL PILL: "WE ARE HIRING"
-  const pillX = LEFT_X;
-  const pillY = 142;
-  const pillH = 44;
+  const pillX = isLandscape ? leftX + 224 : leftX;
+  const pillY = isLandscape ? 24 : (isStory ? 160 : 142);
+  const pillH = isLandscape ? 34 : (isStory ? 48 : 44);
   const labelText = 'WE ARE HIRING';
-  ctx.font = "800 19px 'Plus Jakarta Sans', Inter, sans-serif";
-  const pillW = Math.round(ctx.measureText(labelText).width + 44);
+  ctx.font = `800 ${isLandscape ? 14 : (isStory ? 20 : 19)}px 'Plus Jakarta Sans', Inter, sans-serif`;
+  const pillW = Math.round(ctx.measureText(labelText).width + (isLandscape ? 32 : 44));
 
   ctx.save();
   drawRoundRect(ctx, pillX, pillY, pillW, pillH, pillH / 2);
@@ -368,7 +405,8 @@ export function renderHiringMasterPoster1080({
 
   // 5. PRIMARY FOCUS: LARGE BOLD DYNAMIC JOB TITLE
   const rawRole = post?.job_title || post?.role || post?.roleTitle || post?.headline || 'OPEN POSITION';
-  const titleLayout = layoutJobTitleMeasured(ctx, rawRole, 206);
+  const titleStartY = isLandscape ? 82 : (isStory ? 236 : (isPortrait ? 214 : 206));
+  const titleLayout = layoutJobTitleMeasured(ctx, rawRole, titleStartY);
 
   ctx.textAlign = 'left';
   ctx.textBaseline = 'alphabetic';
@@ -376,22 +414,22 @@ export function renderHiringMasterPoster1080({
   ctx.font = `900 ${titleLayout.fontSize}px 'Plus Jakarta Sans', Inter, sans-serif`;
 
   for (let i = 0; i < titleLayout.lines.length; i++) {
-    const baselineY = 206 + i * titleLayout.lineStep + titleLayout.fontSize;
-    ctx.fillText(titleLayout.lines[i], LEFT_X, baselineY);
+    const baselineY = titleStartY + i * titleLayout.lineStep + titleLayout.fontSize;
+    ctx.fillText(titleLayout.lines[i], leftX, baselineY);
   }
 
   // 6. ORANGE ROUNDED HORIZONTAL ACCENT BAR
-  const barY = titleLayout.endY + 14;
+  const barY = titleLayout.endY + (isLandscape ? 8 : 14);
   ctx.save();
-  drawRoundRect(ctx, LEFT_X, barY, 144, 8, 4);
+  drawRoundRect(ctx, leftX, barY, isLandscape ? 100 : 144, isLandscape ? 6 : 8, 4);
   ctx.fillStyle = '#E56B1F';
   ctx.fill();
   ctx.restore();
 
-  // 7. RIGHT-SIDE CIRCULAR PHOTOGRAPH FRAME (Preserved exact Phase 8 geometry + pan/zoom)
+  // 7. RIGHT-SIDE CIRCULAR PHOTOGRAPH FRAME
   ctx.save();
   ctx.beginPath();
-  ctx.arc(CIRCLE_CX, CIRCLE_CY, CIRCLE_R_OUTER, 0, Math.PI * 2);
+  ctx.arc(circleCx, circleCy, circleROuter, 0, Math.PI * 2);
   ctx.fillStyle = '#E56B1F';
   ctx.shadowColor = 'rgba(17, 28, 45, 0.12)';
   ctx.shadowBlur = 24;
@@ -401,18 +439,18 @@ export function renderHiringMasterPoster1080({
 
   ctx.save();
   ctx.beginPath();
-  ctx.arc(CIRCLE_CX, CIRCLE_CY, CIRCLE_R_WHITE, 0, Math.PI * 2);
+  ctx.arc(circleCx, circleCy, circleRWhite, 0, Math.PI * 2);
   ctx.fillStyle = '#FFFFFF';
   ctx.fill();
   ctx.restore();
 
   ctx.save();
   ctx.beginPath();
-  ctx.arc(CIRCLE_CX, CIRCLE_CY, CIRCLE_R_PHOTO, 0, Math.PI * 2);
+  ctx.arc(circleCx, circleCy, circleRPhoto, 0, Math.PI * 2);
   ctx.clip();
 
   if (photoImg && photoImg.width > 0 && photoImg.height > 0) {
-    const photoD = CIRCLE_R_PHOTO * 2;
+    const photoD = circleRPhoto * 2;
     const userZoom = Math.max(1.0, Math.min(2.5, Number(post?.imageScale) || 1.0));
     const userPanX = Math.max(-100, Math.min(100, Number(post?.imageX) || 0));
     const userPanY = Math.max(-100, Math.min(100, Number(post?.imageY) || 0));
@@ -422,8 +460,8 @@ export function renderHiringMasterPoster1080({
     const pw = photoImg.width * finalScale;
     const ph = photoImg.height * finalScale;
 
-    const basePx = CIRCLE_CX - pw / 2;
-    const basePy = CIRCLE_CY - ph / 2;
+    const basePx = circleCx - pw / 2;
+    const basePy = circleCy - ph / 2;
     const maxShiftX = Math.max(0, (pw - photoD) / 2);
     const maxShiftY = Math.max(0, (ph - photoD) / 2);
 
@@ -436,38 +474,38 @@ export function renderHiringMasterPoster1080({
     );
   } else {
     ctx.fillStyle = '#E2F1F0';
-    ctx.fillRect(CIRCLE_CX - CIRCLE_R_PHOTO, CIRCLE_CY - CIRCLE_R_PHOTO, CIRCLE_R_PHOTO * 2, CIRCLE_R_PHOTO * 2);
+    ctx.fillRect(circleCx - circleRPhoto, circleCy - circleRPhoto, circleRPhoto * 2, circleRPhoto * 2);
   }
   ctx.restore();
 
   // 8. STRUCTURED RECRUITMENT CONTENT (Intro -> Verified Meta Badges -> Mandatory KEY SKILLS Bullets)
   const { metaPills, skills } = buildStructuredHiringSections(post, brand);
-  const MAX_SKILLS_END_Y = 620; // Bound skills to leave dedicated clearance for Application Instructions & CTA
+  const MAX_SKILLS_END_Y = isLandscape ? footerY - 76 : (isStory ? 1260 : (isPortrait ? Math.round(height * 0.68) : 715));
 
-  let cursorY = barY + 34;
+  let cursorY = barY + (isLandscape ? 26 : (isStory ? 50 : 34));
 
   // 8A. Teal Section Lead-in
   ctx.fillStyle = '#018A83';
-  ctx.font = "800 20px 'Plus Jakarta Sans', Inter, sans-serif";
+  ctx.font = `800 ${isLandscape ? 17 : (isStory ? 24 : 20)}px 'Plus Jakarta Sans', Inter, sans-serif`;
   ctx.textAlign = 'left';
   ctx.textBaseline = 'alphabetic';
-  ctx.fillText('JOIN OUR TEAM', LEFT_X, cursorY);
-  cursorY += 12;
+  ctx.fillText('JOIN OUR TEAM', leftX, cursorY);
+  cursorY += (isLandscape ? 8 : (isStory ? 18 : 12));
 
-  // 8B. Concise Recruitment Introduction (dynamically bounded so KEY SKILLS always have ample space!)
+  // 8B. Concise Recruitment Introduction
   const introText = String(post?.introduction || post?.description || '').trim();
   if (introText) {
     const hasMeta = metaPills.length > 0;
-    const introBudgetH = hasMeta ? 76 : 88;
-    let introFont = 18;
-    let introLineH = 25;
+    const introBudgetH = isLandscape ? 50 : (isStory ? 140 : (hasMeta ? 78 : 88));
+    let introFont = isLandscape ? 17 : (isStory ? 24 : (isPortrait ? 19 : 18));
+    let introLineH = isLandscape ? 22 : (isStory ? 34 : (isPortrait ? 26 : 25));
     let introLines = [];
 
-    while (introFont >= 15) {
-      introLineH = Math.round(introFont * 1.40);
+    while (introFont >= 13) {
+      introLineH = Math.round(introFont * 1.38);
       ctx.font = `400 ${introFont}px 'Plus Jakarta Sans', Inter, sans-serif`;
       introLines = wrapTextMeasured(ctx, introText, (idx) =>
-        Math.min(456, getMaxLeftWidthAtY(cursorY + (idx + 1) * introLineH))
+        Math.min(isLandscape ? 610 : (isStory ? 660 : 456), getMaxLeftWidthAtY(cursorY + (idx + 1) * introLineH))
       );
       if (introLines.length * introLineH <= introBudgetH) break;
       introFont -= 1;
@@ -482,31 +520,32 @@ export function renderHiringMasterPoster1080({
     ctx.fillStyle = '#334155';
     ctx.font = `400 ${introFont}px 'Plus Jakarta Sans', Inter, sans-serif`;
     for (let i = 0; i < displayIntro.length; i++) {
-      ctx.fillText(displayIntro[i], LEFT_X, cursorY + (i + 1) * introLineH - 4);
+      ctx.fillText(displayIntro[i], leftX, cursorY + (i + 1) * introLineH - 4);
     }
-    cursorY += displayIntro.length * introLineH + 18;
+    cursorY += displayIntro.length * introLineH + (isLandscape ? 12 : 18);
   }
 
-  // 8C. Job Details Icon Badges Row (Experience, Location, Work Mode, Employment Type, Salary, Deadline)
-  if (metaPills.length > 0 && cursorY + 36 <= MAX_CONTENT_Y - 120) {
-    const pillHeight = 35;
-    const gapX = 9;
+  // 8C. Job Details Icon Badges Row
+  if (metaPills.length > 0 && cursorY + 36 <= maxContentY - 80) {
+    const pillHeight = isLandscape ? 28 : (isStory ? 44 : 35);
+    const gapX = isLandscape ? 8 : 7;
     const gapY = 8;
-    let px = LEFT_X;
+    let px = leftX;
     let py = cursorY;
 
-    ctx.font = "700 15px 'Plus Jakarta Sans', Inter, sans-serif";
+    ctx.font = `700 ${isLandscape ? 13 : (isStory ? 18 : 15)}px 'Plus Jakarta Sans', Inter, sans-serif`;
 
     for (const pill of metaPills) {
       const textW = ctx.measureText(pill.text).width;
-      const pw = Math.ceil(textW + 42);
-      const rowMaxX = LEFT_X + Math.min(458, getMaxLeftWidthAtY(py + pillHeight / 2));
+      const pw = Math.ceil(textW + (isStory ? 42 : 38));
+      const rowMaxX = leftX + Math.min(isLandscape ? 610 : (isStory ? 640 : 458), getMaxLeftWidthAtY(py + pillHeight / 2));
 
-      if (px > LEFT_X && px + pw > rowMaxX) {
-        px = LEFT_X;
+      if (px > leftX && px + pw > rowMaxX) {
+        if (isLandscape) break; // keep single clean row on landscape
+        px = leftX;
         py += pillHeight + gapY;
       }
-      if (py + pillHeight > MAX_CONTENT_Y - 110) break;
+      if (py + pillHeight > maxContentY - 70) break;
 
       ctx.save();
       drawRoundRect(ctx, px, py, pw, pillHeight, 10);
@@ -519,7 +558,7 @@ export function renderHiringMasterPoster1080({
       drawMetaMiniIcon(ctx, pill.icon, px + 18, py + pillHeight / 2, '#018A83');
 
       ctx.fillStyle = '#0F172A';
-      ctx.font = "700 15px 'Plus Jakarta Sans', Inter, sans-serif";
+      ctx.font = `700 ${isLandscape ? 13 : (isStory ? 18 : 15)}px 'Plus Jakarta Sans', Inter, sans-serif`;
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
       ctx.fillText(pill.text, px + 31, py + pillHeight / 2 + 0.5);
@@ -528,53 +567,52 @@ export function renderHiringMasterPoster1080({
       px += pw + gapX;
     }
 
-    cursorY = py + pillHeight + 20;
+    cursorY = py + pillHeight + (isLandscape ? 14 : 20);
   }
 
-  // 8D. MANDATORY KEY SKILLS BULLET-POINT SECTION (4–6 concise, readable role-relevant skills)
+  // 8D. MANDATORY KEY SKILLS BULLET-POINT SECTION
   if (skills.length > 0) {
     ctx.fillStyle = '#018A83';
-    ctx.font = "800 15px 'Plus Jakarta Sans', Inter, sans-serif";
+    ctx.font = `800 ${isLandscape ? 14 : (isStory ? 18 : 15)}px 'Plus Jakarta Sans', Inter, sans-serif`;
     ctx.textAlign = 'left';
     ctx.textBaseline = 'alphabetic';
     const skLbl = 'KEY SKILLS';
-    let lx = LEFT_X;
+    let lx = leftX;
     for (let i = 0; i < skLbl.length; i++) {
       ctx.fillText(skLbl[i], lx, cursorY + 13);
       lx += ctx.measureText(skLbl[i]).width + 1.2;
     }
-    cursorY += 24;
+    cursorY += (isLandscape ? 20 : (isStory ? 36 : 24));
 
-    const availSkillsH = Math.max(90, MAX_SKILLS_END_Y - cursorY);
-    const displaySkills = skills.slice(0, 6);
+    const availSkillsH = Math.max(70, MAX_SKILLS_END_Y - cursorY);
+    const displaySkills = skills;
 
-    // Dynamically pick crisp bullet font & vertical row step so all skills fit comfortably above Application Instructions
-    let skFont = 17;
-    let skRowH = 28;
-    while (skFont >= 14) {
-      skRowH = Math.round(skFont * 1.58);
+    let skFont = isLandscape ? 16 : (isStory ? 26 : (isPortrait ? 21 : 17));
+    let skRowH = isLandscape ? 22 : (isStory ? 60 : (isPortrait ? 40 : 28));
+    const skMult = isLandscape ? 1.42 : (isStory ? 1.85 : (displaySkills.length >= 5 && !isPortrait ? 1.42 : 1.56));
+    while (skFont >= 12.5) {
+      skRowH = Math.round(skFont * skMult);
       if (displaySkills.length * skRowH <= availSkillsH) break;
-      skFont -= 1;
+      skFont -= 0.5;
     }
 
     const badgeR = skFont >= 16 ? 8.5 : 7.5;
-    const textX = LEFT_X + badgeR * 2 + 12;
+    const textX = leftX + badgeR * 2 + 12;
 
     for (let i = 0; i < displaySkills.length; i++) {
-      if (cursorY + skRowH > MAX_SKILLS_END_Y + 10) break;
+      if (cursorY + skRowH > MAX_SKILLS_END_Y + 8) break;
       const skillText = displaySkills[i];
       const rowMidY = cursorY + skRowH / 2;
 
-      // Ensure each single-line bullet fits cleanly left of the circular photo frame
-      const maxSkillW = Math.min(420, getMaxLeftWidthAtY(rowMidY) - (badgeR * 2 + 14));
+      const maxSkillW = Math.min(isLandscape ? 560 : 420, getMaxLeftWidthAtY(rowMidY) - (badgeR * 2 + 14));
       let itemFont = skFont;
       ctx.font = `600 ${itemFont}px 'Plus Jakarta Sans', Inter, sans-serif`;
-      while (itemFont > 13 && ctx.measureText(skillText).width > maxSkillW) {
+      while (itemFont > 12 && ctx.measureText(skillText).width > maxSkillW) {
         itemFont -= 1;
         ctx.font = `600 ${itemFont}px 'Plus Jakarta Sans', Inter, sans-serif`;
       }
 
-      drawTealCheckBadge(ctx, LEFT_X + badgeR, rowMidY, badgeR);
+      drawTealCheckBadge(ctx, leftX + badgeR, rowMidY, badgeR);
 
       ctx.fillStyle = '#1E293B';
       ctx.textAlign = 'left';
@@ -586,11 +624,6 @@ export function renderHiringMasterPoster1080({
   }
 
   // 9. DEDICATED APPLICATION INSTRUCTIONS SECTION
-  // Content:
-  // - HOW TO APPLY (header)
-  // - Interested candidates can share their updated CV/resume with us. (instructions)
-  // - hr@infinitetechai.com (HR Email strictly from Brand Settings / verified user edit)
-  // - Send your CV to hr@infinitetechai.com to apply. (closing line)
   const defaultHrEmail = String(brand?.hrEmail || 'hr@infinitetechai.com').trim();
   const hrEmail = post?.hr_email !== undefined ? String(post.hr_email).trim() : defaultHrEmail;
   const applyHeading = post?.apply_heading !== undefined
@@ -607,16 +640,21 @@ export function renderHiringMasterPoster1080({
   let appCardBottomY = cursorY;
 
   if (hasApplicationDetails) {
-    const appCardX = LEFT_X;
-    const appCardY = Math.max(cursorY + 16, 592);
-    const cardMaxW = Math.min(456, getMaxLeftWidthAtY(appCardY + 60));
-    const appCardW = Math.max(380, cardMaxW);
-    const appCardH = 122;
+    const appCardX = isLandscape ? Math.round(width * 0.56) : leftX;
+    const appCardH = isLandscape ? 114 : (isStory ? 196 : (isPortrait ? 132 : 122));
+    const appCardY = isLandscape
+      ? (footerY - appCardH - 14)
+      : (isStory
+        ? Math.max(cursorY + 64, circleCy + circleROuter + 56, 1330)
+        : (isPortrait ? Math.max(cursorY + 42, Math.min(footerY - 260, Math.round(height * 0.63))) : Math.max(cursorY + 20, 635)));
+    const cardMaxW = isLandscape
+      ? (width - appCardX - 48)
+      : (isStory ? (width - leftX * 2) : Math.min(456, getMaxLeftWidthAtY(appCardY + 60)));
+    const appCardW = isLandscape ? cardMaxW : (isStory ? cardMaxW : Math.max(380, cardMaxW));
     const cardR = 12;
-    appCardBottomY = appCardY + appCardH;
+    appCardBottomY = isLandscape ? cursorY : (appCardY + appCardH);
 
     ctx.save();
-    // Card soft background
     drawRoundRect(ctx, appCardX, appCardY, appCardW, appCardH, cardR);
     ctx.fillStyle = '#F0FDFA';
     ctx.fill();
@@ -624,30 +662,27 @@ export function renderHiringMasterPoster1080({
     ctx.lineWidth = 1.5;
     ctx.stroke();
 
-    // Solid teal left accent stripe
     drawRoundRect(ctx, appCardX, appCardY, 5, appCardH, 2.5);
     ctx.fillStyle = '#018A83';
     ctx.fill();
 
-    const appTextX = appCardX + 18;
-    const innerMaxW = appCardW - 34;
-    let lineY = appCardY + 24;
+    const appTextX = appCardX + (isStory ? 24 : 18);
+    const innerMaxW = appCardW - (isStory ? 44 : 34);
+    let lineY = appCardY + (isLandscape ? 23 : (isStory ? 38 : 26));
 
-    // 1. Heading ("HOW TO APPLY")
     if (applyHeading) {
       ctx.fillStyle = '#018A83';
-      ctx.font = "800 13px 'Plus Jakarta Sans', Inter, sans-serif";
+      ctx.font = `800 ${isLandscape ? 13 : (isStory ? 17 : 13.5)}px 'Plus Jakarta Sans', Inter, sans-serif`;
       ctx.textAlign = 'left';
       ctx.textBaseline = 'alphabetic';
       ctx.fillText(applyHeading, appTextX, lineY);
-      lineY += 23;
+      lineY += (isLandscape ? 21 : (isStory ? 32 : 24));
     }
 
-    // 2. Instructions ("Interested candidates can share their updated CV/resume with us.")
     if (applyPrompt) {
-      let promptFont = 13.5;
+      let promptFont = isLandscape ? 13 : (isStory ? 18 : 14);
       ctx.font = `600 ${promptFont}px 'Plus Jakarta Sans', Inter, sans-serif`;
-      while (promptFont > 10.5 && ctx.measureText(applyPrompt).width > innerMaxW) {
+      while (promptFont > 10 && ctx.measureText(applyPrompt).width > innerMaxW) {
         promptFont -= 0.5;
         ctx.font = `600 ${promptFont}px 'Plus Jakarta Sans', Inter, sans-serif`;
       }
@@ -655,14 +690,13 @@ export function renderHiringMasterPoster1080({
       ctx.textAlign = 'left';
       ctx.textBaseline = 'alphabetic';
       ctx.fillText(applyPrompt, appTextX, lineY);
-      lineY += 27;
+      lineY += (isLandscape ? 25 : (isStory ? 36 : 28));
     }
 
-    // 3. HR Email ("hr@infinitetechai.com") - Prominent, high-contrast, bold
     if (hrEmail) {
-      let emailFont = 19;
+      let emailFont = isLandscape ? 18 : (isStory ? 25 : 20);
       ctx.font = `800 ${emailFont}px 'Plus Jakarta Sans', Inter, sans-serif`;
-      while (emailFont > 13.5 && ctx.measureText(hrEmail).width > innerMaxW) {
+      while (emailFont > 13 && ctx.measureText(hrEmail).width > innerMaxW) {
         emailFont -= 1;
         ctx.font = `800 ${emailFont}px 'Plus Jakarta Sans', Inter, sans-serif`;
       }
@@ -670,48 +704,51 @@ export function renderHiringMasterPoster1080({
       ctx.textAlign = 'left';
       ctx.textBaseline = 'alphabetic';
       ctx.fillText(hrEmail, appTextX, lineY);
-      lineY += 24;
+      lineY += (isLandscape ? 21 : (isStory ? 30 : 25));
     }
 
-    // 4. Closing line ("Send your CV to hr@infinitetechai.com to apply.")
     if (applySubjectNote) {
-      let noteFont = 12.5;
+      let noteFont = isLandscape ? 12 : (isStory ? 16 : 13);
       ctx.font = `500 ${noteFont}px 'Plus Jakarta Sans', Inter, sans-serif`;
-      while (noteFont > 10 && ctx.measureText(applySubjectNote).width > innerMaxW) {
+      while (noteFont > 9.5 && ctx.measureText(applySubjectNote).width > innerMaxW) {
         noteFont -= 0.5;
         ctx.font = `500 ${noteFont}px 'Plus Jakarta Sans', Inter, sans-serif`;
       }
       ctx.fillStyle = '#64748B';
       ctx.textAlign = 'left';
       ctx.textBaseline = 'alphabetic';
-      ctx.fillText(applySubjectNote, appTextX, Math.min(appCardY + appCardH - 16, lineY));
+      ctx.fillText(applySubjectNote, appTextX, Math.min(appCardY + appCardH - 12, lineY));
     }
     ctx.restore();
   }
 
-  // 10. PROMINENT INFINITETECH TEAL ROUNDED CTA BUTTON (Preserved)
+  // 10. PROMINENT INFINITETECH TEAL ROUNDED CTA BUTTON
   const ctaText = String(post?.cta || post?.ctaText || 'APPLY NOW').trim().toUpperCase();
   if (ctaText) {
-    const ctaY = hasApplicationDetails
-      ? Math.min(874, appCardBottomY + 16)
-      : Math.min(874, Math.max(cursorY + 32, 720));
-    const CTA_H = 62;
-    const maxBtnW = Math.min(445, getMaxLeftWidthAtY(ctaY + CTA_H / 2));
-    let ctaFont = 22;
+    const CTA_H = isLandscape ? 46 : (isStory ? 78 : 62);
+    const ctaY = isLandscape
+      ? Math.min(footerY - CTA_H - 14, Math.max(cursorY + 12, footerY - 66))
+      : (isStory
+        ? Math.min(footerY - CTA_H - 96, appCardBottomY + 56)
+        : (hasApplicationDetails
+          ? Math.min(footerY - CTA_H - 34, appCardBottomY + (isPortrait ? 26 : 20))
+          : Math.min(footerY - CTA_H - 34, Math.max(cursorY + 32, 720))));
+    const maxBtnW = Math.min(isLandscape ? 360 : 445, getMaxLeftWidthAtY(ctaY + CTA_H / 2));
+    let ctaFont = isLandscape ? 18 : 22;
     let ctaTextW = 0;
-    while (ctaFont >= 16) {
+    while (ctaFont >= 14) {
       ctx.font = `800 ${ctaFont}px 'Plus Jakarta Sans', Inter, sans-serif`;
       ctaTextW = ctx.measureText(ctaText).width;
       if (ctaTextW + 72 <= maxBtnW) break;
       ctaFont -= 1;
     }
-    const ctaBtnW = Math.min(maxBtnW, Math.max(270, Math.round(ctaTextW + 72)));
+    const ctaBtnW = Math.min(maxBtnW, Math.max(isLandscape ? 230 : 270, Math.round(ctaTextW + 72)));
 
     ctx.save();
     ctx.shadowColor = 'rgba(1, 138, 131, 0.28)';
     ctx.shadowBlur = 18;
     ctx.shadowOffsetY = 6;
-    drawRoundRect(ctx, LEFT_X, ctaY, ctaBtnW, CTA_H, 18);
+    drawRoundRect(ctx, leftX, ctaY, ctaBtnW, CTA_H, isLandscape ? 14 : 18);
     ctx.fillStyle = '#018A83';
     ctx.fill();
     ctx.restore();
@@ -720,31 +757,35 @@ export function renderHiringMasterPoster1080({
     ctx.font = `800 ${ctaFont}px 'Plus Jakarta Sans', Inter, sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(ctaText, LEFT_X + ctaBtnW / 2, ctaY + CTA_H / 2 + 1);
+    ctx.fillText(ctaText, leftX + ctaBtnW / 2, ctaY + CTA_H / 2 + 1);
   }
 
-  // 10. FIXED FULL-WIDTH TEAL BRANDED FOOTER BAR (Strictly from Brand Settings)
+  // 11. FIXED FULL-WIDTH TEAL BRANDED FOOTER BAR
   ctx.save();
   ctx.fillStyle = '#018A83';
-  ctx.fillRect(0, FOOTER_Y, width, FOOTER_H);
+  ctx.fillRect(0, footerY, width, footerH);
 
   const phone = String(brand?.phone ?? '').trim();
   const website = String(brand?.websiteUrl ?? '').trim();
-  const footerMidY = FOOTER_Y + FOOTER_H / 2 + 1;
+  const footerMidY = footerY + footerH / 2 + 1;
 
   ctx.fillStyle = '#FFFFFF';
-  ctx.font = "700 24px 'Plus Jakarta Sans', Inter, sans-serif";
+  ctx.font = `700 ${isLandscape ? 18 : 24}px 'Plus Jakarta Sans', Inter, sans-serif`;
   ctx.textBaseline = 'middle';
 
   if (phone) {
     ctx.textAlign = 'left';
-    ctx.fillText(`Reach Us: ${phone}`, LEFT_X, footerMidY);
+    ctx.fillText(`Reach Us: ${phone}`, leftX, footerMidY);
   }
   if (website) {
     ctx.textAlign = 'right';
-    ctx.fillText(website, width - LEFT_X, footerMidY);
+    ctx.fillText(website, width - leftX, footerMidY);
   }
   ctx.restore();
+
+  } finally {
+    activeHiringGeom = prevHiringGeom;
+  }
 
   ctx.restore();
 }

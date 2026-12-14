@@ -22,8 +22,20 @@ export default function TopicInput({
   currentFolder,
   currentImageIndex = 0,
   totalImages = 0,
-  onSelectKeyword
+  onSelectKeyword,
+  formatId = 'instagram-square',
+  onChangeFormat
 }) {
+  const SINGLE_FORMAT_OPTIONS = [
+    { id: 'instagram-square', platform: 'Instagram', format: 'Square Feed', dims: '1080 × 1080' },
+    { id: 'instagram-portrait', platform: 'Instagram', format: 'Portrait Feed', dims: '1080 × 1350' },
+    { id: 'instagram-story', platform: 'Instagram', format: 'Story', dims: '1080 × 1920' },
+    { id: 'linkedin-portrait', platform: 'LinkedIn', format: 'Portrait', dims: '1080 × 1350' },
+    { id: 'linkedin-landscape', platform: 'LinkedIn', format: 'Landscape', dims: '1200 × 627' },
+    { id: 'facebook-portrait', platform: 'Facebook', format: 'Portrait', dims: '1080 × 1350' },
+    { id: 'x-landscape', platform: 'X (Twitter)', format: 'Landscape', dims: '1200 × 675' },
+  ];
+  const activeFormatOption = SINGLE_FORMAT_OPTIONS.find((o) => o.id === formatId) || SINGLE_FORMAT_OPTIONS[0];
   const [activeChipIndex, setActiveChipIndex] = useState(null);
   const [dbClusters, setDbClusters] = useState([]);
   const [activeDbCluster, setActiveDbCluster] = useState('');
@@ -595,6 +607,50 @@ export default function TopicInput({
                 );
               })
             )}
+          </div>
+        </div>
+      )}
+
+      {/* Platform & Poster Size Selector (Single Topic Only) */}
+      {mode === 'single' && typeof onChangeFormat === 'function' && (
+        <div
+          data-testid="single-format-selector"
+          className="mt-4 p-3 rounded-xl bg-slate-50/90 border border-slate-200/80 space-y-2"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-600">
+              Platform &amp; Poster Size
+            </span>
+            <span
+              data-testid="single-format-selected-badge"
+              className="text-[11px] font-semibold text-blue-700 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded-md"
+            >
+              {activeFormatOption.platform} — {activeFormatOption.format} ({activeFormatOption.dims} px)
+            </span>
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {SINGLE_FORMAT_OPTIONS.map((opt) => {
+              const isSelected = (formatId || 'instagram-square') === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  data-testid={`single-format-${opt.id}`}
+                  onClick={() => onChangeFormat(opt.id)}
+                  className={`px-2.5 py-1.5 rounded-lg border text-left transition-all text-[11px] leading-tight cursor-pointer ${
+                    isSelected
+                      ? 'border-blue-600 bg-blue-600 text-white shadow-sm'
+                      : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50'
+                  }`}
+                >
+                  <span className="font-bold">{opt.platform}</span>
+                  <span className={isSelected ? 'text-blue-100' : 'text-slate-500'}> · {opt.format}</span>
+                  <span className={`ml-1.5 font-mono text-[10px] ${isSelected ? 'text-blue-100' : 'text-slate-400'}`}>
+                    {opt.dims}
+                  </span>
+                </button>
+              );
+            })}
           </div>
         </div>
       )}

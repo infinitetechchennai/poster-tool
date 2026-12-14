@@ -44,6 +44,7 @@ import { renderUnifiedPoster } from './unifiedPosterRenderer';
 import { renderServicesPoster1080, resolveServiceIllustrationUrl } from './renderers/servicesFixedRenderer';
 import { renderSignatureMarketingPoster1080, resolveSignaturePhotoUrl } from './renderers/signatureMarketingRenderer';
 import { renderHiringMasterPoster1080 } from './renderers/hiringMasterRenderer';
+import { renderFestivalUniversalPoster1080 } from './renderers/festivalUniversalRenderer';
 
 // In-memory cache for loaded logo images
 const imageCache = new Map();
@@ -1652,9 +1653,11 @@ export async function renderPostToCanvas({
   colorPaletteId = 'brand',
   bgPattern = null,
   iconType = 'auto',
-  highResScale = 1 // 1 for normal 1200px, 2 for retina 2400px if requested
+  highResScale = 1, // 1 for normal 1200px, 2 for retina 2400px if requested
+  shouldAbort = null
 }) {
   if (!canvas || !post) return;
+  if (shouldAbort?.()) return;
 
   // Ensure custom web fonts are fully loaded before rendering to canvas
   if (typeof document !== 'undefined' && document.fonts?.ready) {
@@ -1664,10 +1667,12 @@ export async function renderPostToCanvas({
       // Continue even if font loading threw
     }
   }
+  if (shouldAbort?.()) return;
 
-  // Phase 6.1: Strictly locked to Instagram Square 1080 × 1080 px
-  const width = 1080;
-  const height = 1080;
+  // Support 1080 × 1080 and all other configured formats cleanly
+  const fmtSpec = IMAGE_DIMENSIONS?.[formatId] || { width: 1080, height: 1080 };
+  const width = fmtSpec.width || 1080;
+  const height = fmtSpec.height || 1080;
 
   // Set real canvas pixel dimensions
   canvas.width = width * highResScale;
@@ -1685,6 +1690,7 @@ export async function renderPostToCanvas({
   if (logoUrlToLoad) {
     logoImg = await loadImage(logoUrlToLoad);
   }
+  if (shouldAbort?.()) return;
 
   // Phase 8: Dedicated Hiring & Jobs Master Template (1080 × 1080 px)
   if (styleId === 'hiring-master-1080') {
@@ -1693,10 +1699,30 @@ export async function renderPostToCanvas({
     if (photoUrl) {
       photoImg = await loadImage(photoUrl);
     }
+    if (shouldAbort?.()) return;
     return renderHiringMasterPoster1080({
       ctx,
-      width: 1080,
-      height: 1080,
+      width,
+      height,
+      post,
+      brand,
+      logoImg,
+      photoImg
+    });
+  }
+
+  // Universal Festival Greeting Master Template (1080 × 1080 px)
+  if (styleId === 'festival-universal-1080') {
+    const rawFestivalImg = post?.uploadedImage || (post?.photoMatchStatus === 'matched' ? post?.imageUrl : null);
+    let photoImg = null;
+    if (rawFestivalImg) {
+      photoImg = await loadImage(rawFestivalImg);
+    }
+    if (shouldAbort?.()) return;
+    return renderFestivalUniversalPoster1080({
+      ctx,
+      width,
+      height,
       post,
       brand,
       logoImg,
@@ -1711,10 +1737,11 @@ export async function renderPostToCanvas({
     if (photoUrl) {
       photoImg = await loadImage(photoUrl);
     }
+    if (shouldAbort?.()) return;
     return renderSignatureMarketingPoster1080({
       ctx,
-      width: 1080,
-      height: 1080,
+      width,
+      height,
       post,
       brand,
       logoImg,
@@ -1728,10 +1755,11 @@ export async function renderPostToCanvas({
   if (illustUrl) {
     illustImg = await loadImage(illustUrl);
   }
+  if (shouldAbort?.()) return;
   return renderServicesPoster1080({
     ctx,
-    width: 1080,
-    height: 1080,
+    width,
+    height,
     post,
     brand,
     logoImg,

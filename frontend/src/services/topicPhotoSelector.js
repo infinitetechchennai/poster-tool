@@ -34,6 +34,7 @@ export function isValidRealPhotoUrl(url) {
   }
   return (
     trimmed.startsWith('/images_ai/') ||
+    trimmed.startsWith('/assets/generated-images/') ||
     trimmed.startsWith('data:image') ||
     trimmed.startsWith('/api/') ||
     trimmed.startsWith('http://') ||
@@ -68,7 +69,7 @@ const SUBJECT_PHOTO_RULES = [
     id: 'new-year',
     folderId: 'new-year',
     preferredFile: 'pexels-anastasia-shuraeva-6234114.jpg',
-    pattern: /\b(new year|happy new year|new year's|countdown|fireworks|2026|2027)\b/i
+    pattern: /(?<!tamil\s)(?<!thai\s)(?<!persian\s)(?<!lunar\s)(?<!chinese\s)(?<!islamic\s)(?<!hindu\s)\b(happy new year|new year'?s|countdown|fireworks|2026|2027)\b/i
   },
 
   // Specific Job Roles & Technical/Creative Disciplines (checked before generic hiring/recruitment)
@@ -188,6 +189,33 @@ function matchSubjectRule(query) {
   return null;
 }
 
+function matchSemanticFilename(query) {
+  if (!query || typeof query !== 'string') return null;
+  const tokens = query.toLowerCase().match(/[a-z0-9]+/g) || [];
+  if (tokens.length === 0) return null;
+  const tokenSet = new Set(tokens);
+  for (const folder of LOCAL_AI_FOLDERS) {
+    if (!Array.isArray(folder.files)) continue;
+    for (let i = 0; i < folder.files.length; i++) {
+      const stem = folder.files[i].name.replace(/\.[^.]+$/, '').toLowerCase();
+      if (stem.startsWith('pexels-') || /^\d+_f_/.test(stem)) continue;
+      const stemParts = stem.split(/[-_\s]+/).filter(p => p.length >= 3);
+      if (stemParts.some(p => tokenSet.has(p))) {
+        return {
+          matched: true,
+          subjectId: `manifest-file-${stem}`,
+          url: folder.files[i].url,
+          folder,
+          index: i,
+          total: folder.files.length,
+          source: 'manifest-filename'
+        };
+      }
+    }
+  }
+  return null;
+}
+
 function buildMatchResult(rule, sourceStage) {
   const folder = LOCAL_AI_FOLDERS.find(f => f.id === rule.folderId);
   if (!folder || !Array.isArray(folder.files) || folder.files.length === 0) {
@@ -234,25 +262,35 @@ export function selectTopicPhoto({
     };
   }
 
-  // Stage A: Explicit user topic, role, & extracted subject (highest priority)
+  const catLower = String(category || post?.detected_category || post?.category || '').toLowerCase();
+  const isFestivalCategory = catLower === 'festival';
+  const FESTIVAL_RULE_IDS = new Set(['diwali', 'pongal', 'christmas', 'new-year']);
+
+  // Stage A: Explicit user topic, role, extracted subject, & LLM image keyword (highest priority)
   const primarySubjectText = [
     topic,
     post?.role,
     post?.roleTitle,
     post?.topic,
     post?.extracted_subject,
+    post?.image_keyword,
+    post?.suggested_asset_label,
     post?.poster_content?.primary_subject
   ]
     .filter(Boolean)
     .join(' ');
 
+  const stemMatch = matchSemanticFilename(primarySubjectText);
+  if (stemMatch) return stemMatch;
+
   const ruleA = matchSubjectRule(primarySubjectText);
-  if (ruleA) {
+  if (ruleA && (!isFestivalCategory || FESTIVAL_RULE_IDS.has(ruleA.id))) {
     const res = buildMatchResult(ruleA, 'topic');
     if (res) return res;
   }
 
   // Stage B: Generated visual concept & image prompt (from Groq)
+  // Skip for festivals so descriptive words like "lamp", "rangoli", or "digital" don't misroute Onam/Holi to Diwali/tech photos.
   const visualConceptText = [
     post?.visualType,
     post?.imagePrompt,
@@ -262,10 +300,12 @@ export function selectTopicPhoto({
     .filter(Boolean)
     .join(' ');
 
-  const ruleB = matchSubjectRule(visualConceptText);
-  if (ruleB) {
-    const res = buildMatchResult(ruleB, 'visual-concept');
-    if (res) return res;
+  if (!isFestivalCategory) {
+    const ruleB = matchSubjectRule(visualConceptText);
+    if (ruleB) {
+      const res = buildMatchResult(ruleB, 'visual-concept');
+      if (res) return res;
+    }
   }
 
   // Stage C: Generated headline / festive title / eyebrow
@@ -279,14 +319,26 @@ export function selectTopicPhoto({
     .join(' ');
 
   const ruleC = matchSubjectRule(headlineText);
-  if (ruleC) {
+  if (ruleC && (!isFestivalCategory || FESTIVAL_RULE_IDS.has(ruleC.id))) {
     const res = buildMatchResult(ruleC, 'headline');
     if (res) return res;
   }
 
+  // Festivals without a dedicated local photo must use the universal cultural vector renderer instead of unrelated stock/festival photos.
+  if (isFestivalCategory) {
+    return {
+      matched: false,
+      subjectId: null,
+      url: null,
+      folder: null,
+      index: 0,
+      total: 0,
+      source: 'festival-vector-fallback'
+    };
+  }
+
   // Stage D: Broad Semantic Intent & Category Mapping (prevents carrying stale unrelated photos across topics)
   const allSemanticText = `${primarySubjectText} ${visualConceptText} ${headlineText}`.toLowerCase();
-  const catLower = String(category || post?.detected_category || post?.category || '').toLowerCase();
 
   let fallbackRule = null;
   if (catLower === 'career-roadmap' || /\b(engineer|engineering|database|deadlock|debugging|server|system|network|security|cyber|architecture|api|code|monolith|embedded|mechanical|electrical)\b/i.test(allSemanticText)) {
@@ -353,6 +405,51 @@ export function cyclePhotoInFolder(post, direction = 1) {
       index: nextIdx,
       total: len
     };
+  }
+  return null;
+}
+
+/**
+ * Generates a festival-specific illustration via backend Pollinations endpoint
+ * when no dedicated local festival photo folder exists.
+ * Never returns unrelated stock or corporate fallback images.
+ */
+export async function generateFestivalVisualUrl(post = {}, topic = '') {
+  const basePrompt = String(
+    post?.imagePrompt ||
+    post?.poster_content?.image_prompt ||
+    post?.visualType ||
+    post?.poster_content?.visual_concept ||
+    topic ||
+    post?.headline ||
+    ''
+  ).trim();
+  if (!basePrompt) return null;
+
+  const cleanTopic = String(topic || post?.topic || post?.headline || '').trim();
+  const prompt = `${basePrompt}. Authentic cultural celebration scene for ${cleanTopic}, vibrant rich colors, clean full-bleed edge-to-edge composition, strictly textless, zero typography, zero letters, zero numbers, zero logos, zero badges, zero seals`;
+
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 30000);
+    const res = await fetch('/api/pollinations/generate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        prompt,
+        width: 768,
+        height: 768
+      }),
+      signal: controller.signal
+    });
+    clearTimeout(timer);
+    if (!res.ok) return null;
+    const data = await res.json();
+    if ((data?.status === 'generated_success' || data?.status === 'cached_success') && data?.image_url) {
+      return data.image_url;
+    }
+  } catch (err) {
+    console.warn('Festival visual generation skipped:', err?.message || err);
   }
   return null;
 }

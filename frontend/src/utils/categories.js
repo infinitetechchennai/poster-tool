@@ -114,10 +114,10 @@ export function getCategoryById(id) {
  */
 export function detectCategoryFromTopic(topic = '') {
   const t = (topic || '').toLowerCase();
-  if (/festival|celebrat|diwali|deepavali|eid|christmas|new year|xmas|holiday/i.test(t)) {
+  if (/festival|celebrat|diwali|deepavali|pongal|sankranti|eid|ramadan|holi|onam|navratri|dussehra|vinayagar|ganesh|chaturthi|puthandu|ugadi|vishu|bihu|baisakhi|lohri|raksha\s+bandhan|janmashtami|independence\s+day|republic\s+day|women'?s\s+day|teachers?'?\s+day|children'?s\s+day|mother'?s\s+day|father'?s\s+day|earth\s+day|environment\s+day|nowruz|songkran|vesak|obon|christmas|new year|xmas|thanksgiving|easter|hanukkah|holiday/i.test(t)) {
     return 'festival';
   }
-  if (/career roadmap|career ladder|progression from|junior developer to/i.test(t)) {
+  if (/career roadmap|career ladder|progression from|junior developer to|journey from|engineer'?s?\s+journey|life of a/i.test(t)) {
     return 'career-roadmap';
   }
   if (/internship|fellowship|bootcamp|campus|academy|student|cohort/i.test(t)) {
@@ -128,6 +128,9 @@ export function detectCategoryFromTopic(topic = '') {
   }
   if (/product launch|launch poster|saas|app|platform|launch|showcase/i.test(t)) {
     return 'product';
+  }
+  if (/^(why|how)\b|\b(hidden\s+cost|shift\s+from|demands|perspective|insights?|thought\s+leadership)\b/i.test(t)) {
+    return 'knowledge';
   }
   return 'services';
 }

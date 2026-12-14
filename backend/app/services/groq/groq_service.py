@@ -39,8 +39,18 @@ TEMPLATE_REGISTRY = [
         "purpose": "High-impact company/agency brand positioning, editorial, educational, product, festive, or marketing poster with circular photography",
         "layout_characteristics": "White canvas, diagonal orange geometric shapes, 3-tier headline, divider, short description, 4-5 key points (omitted for festivals), rounded orange CTA, large circular photo frame, contact block",
         "content_fields": ["3-tier headline", "description", "section_heading", "4-5 concise bullets (not for festival)", "CTA", "topic photograph"],
-        "design_constraints": "1080x1080 square; ideal for company/agency positioning ('... company', '... companies', '... agency'), broad solution themes, explainers, educational content, product showcases, pricing guides, career stories, and festivals",
-        "suitable_content_types": ["company_brand_showcase", "service_provider_discovery", "educational_explainer", "thought_leadership", "product_showcase", "pricing_guide", "course_program", "festival_greeting", "engineer_story", "brand_marketing"],
+        "design_constraints": "1080x1080 square; ideal for company/agency positioning ('... company', '... companies', '... agency'), broad solution themes, explainers, educational content, product showcases, pricing guides, and career stories",
+        "suitable_content_types": ["company_brand_showcase", "service_provider_discovery", "educational_explainer", "thought_leadership", "product_showcase", "pricing_guide", "course_program", "engineer_story", "brand_marketing"],
+    },
+    {
+        "template_id": "festival-universal-1080",
+        "name": "Universal Festival Greeting",
+        "supported_categories": ["festival"],
+        "purpose": "Universal festival and cultural celebration greeting poster that dynamically adapts colors, motifs, and visuals to any occasion worldwide",
+        "layout_characteristics": "Adaptive cultural palette & geometric decorations, InfiniteTech AI logo, occasion eyebrow, festive greeting headline, short supporting message, cultural vector emblem or matched festival photo, branded contact footer",
+        "content_fields": ["eyebrow", "headline (festival greeting)", "description (supporting message)", "optional CTA", "visual_concept", "image_prompt"],
+        "design_constraints": "1080x1080 square; use for ALL festival, holiday, and cultural greeting topics (Diwali, Pongal, Christmas, Eid, Holi, New Year, Onam, etc.)",
+        "suitable_content_types": ["festival_greeting", "holiday_wishes", "cultural_celebration"],
     },
 ]
 
@@ -428,21 +438,36 @@ Caption Requirements:
 
     "festival": """CATEGORY: FESTIVALS & CORPORATE CELEBRATIONS (festival)
 Role: Chief Culture Officer & Brand Communications Director.
-This category supports ANY festival, holiday, company anniversary, team milestone, or cultural celebration.
+This category supports ANY festival, national celebration, observance day, or cultural occasion worldwide — including unfamiliar, regional, or future festivals.
+
+FESTIVAL CONTENT QUALITY RULE (STRICT):
+- Identify the exact festival or observance from the user's input.
+- Use a recognizable festival greeting where appropriate (e.g., "Eid Mubarak", "Happy Pongal", "Happy Diwali", "Merry Christmas", "Happy Independence Day", "Happy Women's Day", "Happy Teachers' Day").
+- Generate culturally appropriate supporting messages, EXACTLY 3 meaningful bullet points, and matching visuals.
+- Avoid generic business descriptions (e.g., "partnership", "business operations", "solutions", "ROI"), service features, and promotional sales language ("Get a Free Quote", "Book a Demo", "Schedule a Call", "Buy Now", "Contact Sales").
+- For ambiguous or generic festival names (e.g., "Holiday Greetings", "Festival Wishes", "Season's Greetings"), use a broadly appropriate, inclusive greeting WITHOUT assuming or inventing a specific religious or cultural occasion.
+- Keep the content natural, warm, meaningful, and concise (1–2 short sentences for description).
+- NEVER append past/outdated years (e.g., 2024) unless explicitly supplied in the user's input.
+- Match cultural terms accurately to the specific occasion (e.g., never call Navratri "Festival of Lights").
+
 Poster Requirements:
-- "headline": Dignified, specific greeting for THIS festival or celebration (e.g. "Wishing You a Joyous and Prosperous Diwali", "Merry Christmas from Our Entire Team", "Happy New Year — Here's to a Brilliant 2027").
-- "eyebrow": The specific celebration name and year (e.g. "DIWALI GREETINGS", "CHRISTMAS GREETINGS", "NEW YEAR 2027", "COMPANY MILESTONE").
-- "subheadline": Warm message specific to this occasion, linking celebration to shared values, joy, and gratitude.
-- "key_message": Gratitude to team members, clients, and community relevant to this specific occasion.
+- "headline": Recognizable, natural festival greeting naming THIS exact festival or occasion (or a broadly inclusive greeting if ambiguous).
+- "eyebrow": Short occasion badge naming this celebration or theme (e.g., "INDEPENDENCE DAY", "WOMEN'S DAY", "TEACHERS' DAY", "NAVRATRI GREETINGS").
+- "subheadline": Warm, culturally appropriate message specific to this occasion, reflecting joy, gratitude, and goodwill.
+- "description": 1–2 short, natural sentences (max ~25 words) of warm wishes and cultural appreciation—never generic business copy.
+- "key_message": Concise gratitude or goodwill takeaway relevant to this occasion.
 - "highlight_metric": null (unless an anniversary duration like "10 Years" was explicitly supplied).
-- "badges": 3 to 4 cultural themes specific to THIS celebration.
-- "call_to_action": "Celebrate With Us" or a warm festive closing.
+- "key_points": EXACTLY 3 meaningful, complete phrases or short sentences specific to THIS festival (EACH bullet MUST contain 4 to 10 words and express a complete idea — NEVER isolated words like "Unity", "Celebration", "Empowerment", or "Equality", and NEVER duplicate or repetitive points).
+- "badges": 3 short cultural themes specific to THIS celebration.
+- "call_to_action": Warm, occasion-appropriate CTA tailored to THIS celebration (vary naturally: e.g., "Celebrate Together", "Share the Festive Joy", "Spread Happiness", "Join the Celebration", "Honour Our Educators", "Celebrate Her Strength"). NEVER repeat a single default or use sales CTAs.
+- "visual_concept": Specific cultural visual scene representing THIS festival (e.g., Indian tricolour for Independence Day, women leadership/empowerment for Women's Day, classroom/books/mentor for Teachers' Day, kolam/mango leaves for Tamil New Year, garba/dandiya/Durga for Navratri, Lord Ganesha for Vinayagar Chaturthi — never generic stars/circles or laptops).
+- "image_prompt": Detailed descriptive prompt for a warm, culturally authentic illustration of THIS festival, with strictly NO text, NO words, NO letters, and NO watermarks.
 - "product_name": null.
 
 Caption Requirements:
 - "hook": Warm, culturally respectful, specific greeting for THIS occasion.
 - "body": Celebration narrative specific to this festival/occasion reflecting collective values and appreciation.
-- "key_points": 3 to 4 brief reflections or wishes specific to this occasion.
+- "key_points": 3 complete-sentence reflections or wishes specific to this occasion.
 - "call_to_action": Cordial closing wish from the team.
 - "hashtags": 3 to 5 festive tags specific to this occasion.""",
 
@@ -527,10 +552,11 @@ You must independently analyze the user's input brief and decide:
      * "We are hiring Python developers" / "Python developer job opening" -> "hiring"
      * "Mobile app launch" / "amazon web services cloud platform" -> "product" or "knowledge"
      * "Debugging a production database deadlock at 2 AM" / "Recovering from a failed Friday afternoon database migration" / "Lessons learned transitioning from IC engineer to tech lead" / "How I prepared for system design interviews" -> "career-roadmap" (personal engineering journeys, incident/outage/migration recovery post-mortems, career transitions, interview prep stories)
-2. "selected_template_id": Evaluate ALL templates in TEMPLATE_REGISTRY below and pick the SINGLE best template ID from: ["hiring-master-1080", "services-fixed-1080", "signature-orange-1080"] based on semantic search intent and marketing objective:
+2. "selected_template_id": Evaluate ALL templates in TEMPLATE_REGISTRY below and pick the SINGLE best template ID from: ["hiring-master-1080", "services-fixed-1080", "signature-orange-1080", "festival-universal-1080"] based on semantic search intent and marketing objective:
    - Use "hiring-master-1080" when detected_category is "hiring" OR when the keyword expresses talent/developer hiring intent (e.g., "app developers for hire", "hire python developers").
+   - Use "festival-universal-1080" when detected_category is "festival" OR when the topic is a festival, holiday, or cultural greeting (Diwali, Pongal, Christmas, Eid, Holi, New Year, Onam, etc.).
    - Use "services-fixed-1080" for direct service-offering / service-delivery keywords where a structured capability checklist & vector illustration fits best (e.g., "custom software development services", "mobile app development services", "website development services", "web development services", "aws hosting services").
-   - Use "signature-orange-1080" for company/brand/agency positioning keywords (e.g., "mobile application development company", "website development company", "software development company", "app development company", "custom software development"), educational explainers, thought leadership, product showcases, pricing guides, career stories, and festivals where photo-led editorial storytelling fits best.
+   - Use "signature-orange-1080" for company/brand/agency positioning keywords (e.g., "mobile application development company", "website development company", "software development company", "app development company", "custom software development"), educational explainers, thought leadership, product showcases, pricing guides, and career stories where photo-led editorial storytelling fits best.
    - NEVER invent template IDs outside TEMPLATE_REGISTRY.
 3. Also provide: "selection_reason", "topic_intent", "target_audience", "content_type", and "confidence_score" (0.0 to 1.0)."""
         else:
@@ -559,7 +585,7 @@ JSON RESPONSE CONTRACT (STRICT):
 You must respond with a PURE, VALID JSON object conforming to this exact structure:
 {{
   "detected_category": "{cat_key}",
-  "selected_template_id": "{"hiring-master-1080" if cat_key == "hiring" else "signature-orange-1080"}",
+  "selected_template_id": "{"hiring-master-1080" if cat_key == "hiring" else ("festival-universal-1080" if cat_key == "festival" else "signature-orange-1080")}",
   "selection_reason": "Brief 1-sentence explanation of why this category and template best fit the topic",
   "topic_intent": "Concise intent (e.g., service_promotion, educational_explainer, recruitment, product_launch, commercial_guide, career_story)",
   "industry": "Primary industry or domain (e.g., Cloud Infrastructure, Healthcare, Renewable Energy, FinTech, Education, Logistics)",
@@ -577,21 +603,23 @@ You must respond with a PURE, VALID JSON object conforming to this exact structu
   "topic": "Clean extracted subject",
   "platform": "linkedin",
   "poster_content": {{
-    "eyebrow": "Short context label in caps (or empty string if unnecessary)",
-    "headline": "High-impact original headline (5-12 words) - NEVER a copy of the brief",
+    "eyebrow": "Short context label in caps, 2-5 words (or empty string if unnecessary)",
+    "headline": "High-impact original headline (5-12 words) - NEVER a copy of the brief; avoid unnecessary 'Celebrating' intro when stronger headline fits",
     "section_heading": "Uppercase contextual section question or prompt for services (or empty string)",
     "subheadline": "Supporting statement adding new context to the headline",
     "primary_subject": "Clean entity or topic",
     "product_name": null,
-    "key_message": "Single central takeaway sentence",
-    "description": "Concise explanation using only supported information (or null if redundant)",
+    "key_message": "Single central takeaway sentence (6-14 words)",
+    "secondary_message": "Optional concise secondary takeaway, wish, or highlight (10-20 words) grounded in the brief — omit or null if redundant",
+    "description": "Concise 15-25 word explanation of the topic rather than repeating the headline",
     "features": [],
-    "key_points": [],
+    "key_points": ["3 distinct supporting points, 5-10 words each"],
     "stages": [],
     "highlight_metric": null,
     "badges": [],
-    "call_to_action": "Natural concise CTA (2-4 words)",
+    "call_to_action": "Natural concise CTA (2-5 words)",
     "visual_concept": "Description of the visual composition layout",
+    "image_keyword": "Semantic image keyword/category for local asset matching (e.g. diwali, pongal, christmas, new-year, hiring, software, ai, product, marketing, finance, healthcare, education, thought-leadership) - NEVER a file path",
     "image_prompt": "Diffusion image prompt with strictly NO text, letters, or logos"
   }},
   "linkedin_caption": {{
@@ -644,7 +672,7 @@ Return pure raw JSON only. Do not wrap in Markdown code blocks (no ```json)."""
         p = (prompt or "").lower().strip()
 
         # 1. Festival & Celebrations (Diwali, New Year, Anniversary, Holidays)
-        if re.search(r"\b(festival|festive|diwali|deepavali|pongal|sankranti|christmas|xmas|new year|eid|celebrat|thanksgiving|holiday|greetings|wishes|anniversary)\b", p):
+        if re.search(r"\b(festival|festive|diwali|deepavali|pongal|sankranti|christmas|xmas|new year|eid|ramadan|holi|onam|navratri|dussehra|vinayagar|ganesh|chaturthi|puthandu|ugadi|vishu|bihu|baisakhi|lohri|raksha\s+bandhan|janmashtami|independence\s+day|republic\s+day|women'?s\s+day|teachers?'?\s+day|children'?s\s+day|mother'?s\s+day|father'?s\s+day|earth\s+day|environment\s+day|nowruz|songkran|vesak|obon|celebrat|thanksgiving|easter|hanukkah|holiday|greetings|wishes|anniversary)\b", p):
             return "festival"
 
         # 2. Hiring & Talent Acquisition (Evaluated before education to prevent 'distributed training' misroute)
@@ -1172,11 +1200,13 @@ Return pure raw JSON only. Do not wrap in Markdown code blocks (no ```json)."""
         kw_ctx = user_constraints.get("keyword_context")
         if isinstance(kw_ctx, dict) and (kw_ctx.get("original_keyword") or kw_ctx.get("normalized_keyword")):
             constraints_list.append(
-                f'- Excel Keyword Context (USE ONLY THESE THREE INPUTS):\n'
-                f'  * Original Keyword (SEO search phrase — preserve in caption naturally, do NOT copy verbatim as headline): "{kw_ctx.get("original_keyword", "")}"\n'
+                f'- Excel Keyword Context:\n'
+                f'  * Original Keyword (SEO search phrase — preserve in caption naturally, NEVER copy or rearrange as headline): "{kw_ctx.get("original_keyword", "")}"\n'
                 f'  * Normalized Keyword (precise subject): "{kw_ctx.get("normalized_keyword", "")}"\n'
                 f'  * Keyword Cluster (industry/service context): "{kw_ctx.get("keyword_cluster", "")}"\n'
-                f'  * Generate a fresh, natural promotional headline, relevant supporting copy, features/benefits, and CTA without inventing pricing, metrics, certifications, or unrelated AI capabilities.'
+                f'  * Primary Intent: "{kw_ctx.get("primary_intent", "")}"\n'
+                f'  * Secondary Intent: "{kw_ctx.get("secondary_intent", "")}"\n'
+                f'  * Generate a fresh, natural headline, complete multi-word feature points (3-4 phrases, NEVER single words like "AI" or "Scalable"), CTA, visual_concept, and image_prompt without inventing metrics, pricing, certifications, or unrelated capabilities.'
             )
 
         constraints_block = (
@@ -1448,6 +1478,7 @@ Return pure JSON only conforming to the Dual-Output contract."""
             primary_subject=clean_subject or None,
             product_name=clean_prod_name,
             key_message=_clean_opt_str(pc.get("key_message")),
+            secondary_message=_clean_opt_str(pc.get("secondary_message")),
             description=_clean_opt_str(pc.get("description")),
             target_audience=_clean_opt_str(pc.get("target_audience")),
             features=clean_features,
@@ -1456,8 +1487,9 @@ Return pure JSON only conforming to the Dual-Output contract."""
             highlight_metric=highlight_metric,
             badges=badges,
             call_to_action=_clean_opt_str(pc.get("call_to_action")),
-            visual_concept=_clean_opt_str(pc.get("visual_concept")),
-            image_prompt=clean_prompt
+            visual_concept=_clean_opt_str(pc.get("visual_concept")) or (f"Editorial visual concept for {clean_subject}" if clean_subject else None),
+            image_keyword=_clean_opt_str(pc.get("image_keyword")),
+            image_prompt=clean_prompt or (f"Clean minimal editorial scene representing {clean_subject}" if clean_subject else None)
         )
 
         caption_obj = LinkedInCaption(
@@ -1548,13 +1580,14 @@ Return pure JSON only conforming to the Dual-Output contract."""
         if not pc or not lc:
             return ["Missing poster_content or linkedin_caption object."]
 
-        # 1. Valid, non-mechanical headline
+        # 1. Valid, non-mechanical headline (must not copy or merely rearrange input keyword)
         h = (pc.headline or "").strip()
         topic_clean = (topic or "").strip().rstrip(".?!").lower()
-        if not h or len(h) < 5 or len(h.split()) < 2:
-            errors.append("poster_content.headline must be a clear, meaningful multi-word headline.")
-        elif len(topic.split()) >= 5 and h.rstrip(".?!").lower() == topic_clean:
-            errors.append("poster_content.headline copied the original user brief mechanically; generate an original headline.")
+        h_clean = h.rstrip(".?!").lower()
+        if not h or len(h) < 8 or len(h.split()) < 3:
+            errors.append("poster_content.headline must be a clear, meaningful multi-word headline (>=3 words).")
+        elif topic_clean and (h_clean == topic_clean or (len(topic_clean.split()) >= 2 and set(h_clean.split()) == set(topic_clean.split()))):
+            errors.append("poster_content.headline copied or rearranged the input keyword; write an original promotional/editorial headline.")
 
         # 2. Valid extracted subject
         if not (dual.extracted_subject or "").strip():
@@ -1594,7 +1627,7 @@ Return pure JSON only conforming to the Dual-Output contract."""
                 errors.append(f"Unsupported quantitative claim '{claim}' detected; omit unverified figures.")
                 break
 
-        # 6. Boilerplate filler check on key_points
+        # 6. Boilerplate filler, single-word fragments & duplicate-word check on key_points
         banned_fillers = [
             "strategic velocity and high-impact execution",
             "build smarter, scalable operations with verified domain engineering",
@@ -1607,6 +1640,86 @@ Return pure JSON only conforming to the Dual-Output contract."""
             if any(b in pt for b in banned_fillers):
                 errors.append(f"Generic filler phrasing detected in key_points: '{pt[:50]}'.")
                 break
+            if re.search(r"\b(\w+)\s+\1\b", pt, re.IGNORECASE):
+                errors.append(f"Duplicate adjacent word detected in key_points: '{pt[:50]}'.")
+                break
+
+        if authoritative_cat != "festival":
+            poster_pts = [str(p).strip() for p in (pc.key_points or []) if str(p).strip()]
+            single_word_pts = [p for p in poster_pts if len(p.split()) < 2]
+            if single_word_pts:
+                errors.append(f"Feature/key_points must be complete multi-word phrases, not isolated words: {single_word_pts[:3]}.")
+        else:
+            fest_leak_pat = re.compile(
+                r"\b(get\s+a?\s*free\s+quote|book\s+a\s+demo|schedule\s+a\s+call|ai\s+development\s+services|ai\s+systems?|custom\s+ai|automation\s+workflows?|chatbots?|virtual\s+assistants?|inventory\s+optimization|predictive\s+solutions?|business\s+operations|software\s+development|our\s+capabilities|contact\s+sales|buy\s+now|consulting\s+services)\b",
+                re.IGNORECASE,
+            )
+            festival_text = " ".join(
+                x for x in [
+                    pc.headline, pc.subheadline, pc.description, pc.call_to_action,
+                    pc.visual_concept, pc.image_prompt, *(pc.key_points or []), *(pc.badges or [])
+                ] if x
+            )
+            if fest_leak_pat.search(festival_text):
+                errors.append("Festival poster cannot contain AI services, business features, or sales CTA language.")
+            if len((pc.description or pc.subheadline or "").strip()) < 15:
+                errors.append("Festival poster must include a culturally appropriate supporting description.")
+            fest_stop = {"happy", "wishes", "greeting", "greetings", "festival", "festive", "celebration", "celebrate", "poster", "post", "wish", "for", "the", "and", "with", "of", "on", "to", "a", "an", "day", "eve"}
+            topic_tokens = [w for w in re.findall(r"[a-z0-9]+", (topic or "").lower()) if len(w) >= 3 and w not in fest_stop]
+            if topic_tokens:
+                combined_out = " ".join(x for x in [pc.headline, pc.eyebrow, pc.subheadline, pc.description] if x).lower()
+                if not any(tok in combined_out for tok in topic_tokens):
+                    errors.append(f"Festival poster text must reference the requested occasion ({', '.join(topic_tokens[:3])}).")
+            fest_pts = [
+                re.sub(r'^[•✓\-\*\d\.]+\s*', '', str(x)).strip()
+                for x in (pc.key_points or [])
+                if str(x).strip() and not fest_leak_pat.search(str(x))
+            ]
+            if len(fest_pts) != 3:
+                errors.append(f"Festival poster_content.key_points must contain exactly 3 meaningful bullet points (got {len(fest_pts)}).")
+            else:
+                short_pts = [pt for pt in fest_pts if len(re.findall(r"[A-Za-z0-9']+", pt)) < 4]
+                if short_pts:
+                    errors.append(f"Each festival bullet point must be a complete phrase with at least 4 words, never isolated keywords: {short_pts}.")
+                norm_pts = [re.sub(r"[^a-z0-9\s]", "", pt.lower()).strip() for pt in fest_pts]
+                if len(set(norm_pts)) < len(norm_pts):
+                    errors.append("Festival bullet points must not contain duplicates.")
+                else:
+                    fest_sw = {"and", "the", "for", "with", "of", "in", "to", "our", "all", "every", "a", "an", "that", "who", "from"}
+                    tok_sets = [
+                        {w for w in n.split() if len(w) >= 3 and w not in fest_sw}
+                        for n in norm_pts
+                    ]
+                    for i in range(len(tok_sets)):
+                        for j in range(i + 1, len(tok_sets)):
+                            if tok_sets[i] and tok_sets[j]:
+                                overlap = len(tok_sets[i] & tok_sets[j]) / min(len(tok_sets[i]), len(tok_sets[j]))
+                                if overlap >= 0.7:
+                                    errors.append("Festival bullet points are repetitive; provide 3 distinct celebration highlights.")
+                                    break
+            topic_low = (topic or "").lower()
+            if not any(f in topic_low for f in ["diwali", "deepavali", "deepawali", "hanukkah", "karthigai"]):
+                if re.search(r"\bfestival of lights\b", festival_text, re.IGNORECASE):
+                    errors.append("Do not refer to non-Diwali celebrations as 'Festival of Lights'.")
+            unrequested_years = [y for y in re.findall(r"\b(202[0-5])\b", f"{pc.headline or ''} {pc.eyebrow or ''}") if y not in topic_low]
+            if unrequested_years:
+                errors.append(f"Do not include unrequested past year {unrequested_years[0]} in festival headline or eyebrow.")
+            named_festivals = [
+                "diwali", "deepavali", "pongal", "sankranti", "christmas", "eid", "ramadan",
+                "holi", "onam", "hanukkah", "thanksgiving", "easter", "nowruz", "songkran",
+                "navratri", "vinayagar", "ganesh", "independence", "women", "teacher", "tamil", "puthandu", "baisakhi"
+            ]
+            if not any(f in topic_low for f in named_festivals):
+                out_low = " ".join(x for x in [pc.headline, pc.eyebrow, pc.subheadline, pc.description] if x).lower()
+                invented = [f for f in named_festivals if re.search(rf"\b{re.escape(f)}\b", out_low)]
+                if invented:
+                    errors.append(f"Ambiguous festival input must use a broadly appropriate greeting without assuming a specific occasion ({invented[0]}).")
+
+        # 6b. Visual concept & image search prompt required for future image asset management
+        if not (pc.visual_concept or "").strip() or len((pc.visual_concept or "").strip()) < 6:
+            errors.append("poster_content.visual_concept must describe a meaningful visual scene for the topic.")
+        if not (pc.image_prompt or "").strip() or len((pc.image_prompt or "").strip()) < 10:
+            errors.append("poster_content.image_prompt must provide a descriptive image search prompt.")
 
         # 7. Independent LinkedIn caption (hook + non-empty body)
         hook_clean = (lc.hook or "").strip()
@@ -1703,6 +1816,14 @@ Return pure JSON only conforming to the Dual-Output contract."""
                 ]
             if len(active_points) == 0:
                 active_points = self.derive_contextual_service_points(topic or dual.topic or pc.headline)
+        elif dual.detected_category == "festival":
+            fest_candidates = list(pc.key_points or [])
+            sales_pat = re.compile(r"\b(quote|demo|consult|software|ai\s+development|ai\s+systems?|custom\s+ai|automation|chatbots?|virtual\s+assistants?|inventory\s+optimization|services|capabilities|buy\s+now|pricing|hire|apply)\b", re.IGNORECASE)
+            active_points = [
+                re.sub(r'^[•✓\-\*\d\.]+\s*', '', str(pt)).strip()
+                for pt in fest_candidates
+                if str(pt).strip() and not sales_pat.search(str(pt)) and len(re.findall(r"[A-Za-z0-9']+", str(pt))) >= 4
+            ][:3]
         elif dual.detected_category in ("education", "career-roadmap", "knowledge"):
             if not active_points and pc.badges and len(pc.badges) >= 2:
                 active_points = [str(b).strip() for b in pc.badges if str(b).strip()][:5]
@@ -1714,12 +1835,18 @@ Return pure JSON only conforming to the Dual-Output contract."""
             clean_cta = self.derive_contextual_product_cta(topic or dual.topic or pc.headline, pc.call_to_action)
         else:
             raw_cta = (pc.call_to_action or "").strip()
-            if raw_cta and raw_cta.lower() not in ("learn more", "click here", "read more", "see more", "null", "none"):
+            is_sales_cta = bool(re.search(r"\b(quote|demo|schedule|book\s+a\s+call|buy\s+now|pricing|consult|hire|apply\s+now|services)\b", raw_cta, re.IGNORECASE))
+            if dual.detected_category == "festival":
+                if raw_cta and not is_sales_cta and raw_cta.lower() not in ("learn more", "click here", "read more", "see more", "null", "none"):
+                    clean_cta = raw_cta
+                else:
+                    fest_ctas = ["Celebrate Together", "Share the Festive Joy", "Spread Happiness", "Join the Celebration"]
+                    idx = sum(ord(c) for c in (topic or pc.headline or "")) % len(fest_ctas)
+                    clean_cta = fest_ctas[idx]
+            elif raw_cta and raw_cta.lower() not in ("learn more", "click here", "read more", "see more", "null", "none"):
                 clean_cta = raw_cta
             elif dual.detected_category == "hiring":
                 clean_cta = "Apply Now"
-            elif dual.detected_category == "festival":
-                clean_cta = ""
             elif dual.detected_category in ("services", "solutions"):
                 clean_cta = raw_cta if raw_cta and raw_cta.lower() not in ("null", "none", "click here") else "Get Free Quote"
             elif dual.detected_category in ("education", "campus"):
@@ -1740,14 +1867,18 @@ Return pure JSON only conforming to the Dual-Output contract."""
             else (self.default_model or "qwen/qwen3.8-27b")
         )
 
+        raw_subj_slug = re.sub(r"[^a-z0-9]+", "_", (dual.detected_category or "general").lower()).strip("_")
         return {
             "original_title": active_subject,
-            "original_keyword": (user_constraints_kw := None) or active_subject,
+            "original_keyword": active_subject,
             "topic": active_subject,
             "formattedTopic": active_subject,
             "detected_category": dual.detected_category,
             "selected_category": dual.detected_category,
             "selected_template_id": dual.selected_template_id,
+            "template_suitability": "suitable" if dual.selected_template_id in VALID_TEMPLATE_IDS else "closest_match",
+            "template_suitability_note": dual.selection_reason,
+            "suggested_asset_label": raw_subj_slug,
             "selection_reason": dual.selection_reason,
             "template_selection_reason": dual.selection_reason,
             "topic_intent": dual.topic_intent,
@@ -1767,11 +1898,13 @@ Return pure JSON only conforming to the Dual-Output contract."""
             "supportingHeading": (getattr(pc, "section_heading", None) or "").strip(),
             "tagline": pc.subheadline or "",
             "keyMessage": pc.key_message or "",
-            "description": pc.description or "",
+            "secondaryMessage": pc.secondary_message or pc.key_message or "",
+            "description": (pc.description or pc.subheadline or pc.key_message or "") if dual.detected_category == "festival" else (pc.description or ""),
             "keyPoints": active_points,
             "points": active_points,
             "targetAudience": getattr(pc, "target_audience", None) or (dual.generation_metadata.target_audience if dual.generation_metadata else "") or "",
             "visualType": pc.visual_concept or "",
+            "image_keyword": pc.image_keyword or "",
             "cta": clean_cta,
             "hashtags": lc.hashtags,
             "caption": formatted_caption,

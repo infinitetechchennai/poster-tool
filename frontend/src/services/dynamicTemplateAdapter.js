@@ -301,10 +301,10 @@ export function adaptContentToTemplate(currentPost, newStyleId, brand = {}, keyw
   const prevCategory = currentPost.category || 'services';
   const isCategorySwitch = prevCategory !== targetCategory;
 
-  // Base adapted object preserving brand and media context - strictly locked to Services Fixed Master
+  // Base adapted object preserving brand and media context
   const adapted = {
     ...currentPost,
-    styleId: 'services-fixed-1080',
+    styleId: newStyleId || (targetCategory === 'hiring' ? 'hiring-master-1080' : (targetCategory === 'festival' ? 'festival-universal-1080' : 'signature-orange-1080')),
     formatId: 'instagram-square',
     category: targetCategory,
     cleanTopic: baseTopic,
@@ -392,39 +392,45 @@ export function adaptContentToTemplate(currentPost, newStyleId, brand = {}, keyw
   if (targetCategory === 'festival') {
     const topicLower = (baseTopic || '').toLowerCase();
     const isDiwali = /diwali|deepavali|light/i.test(topicLower);
-    const isNewYear = /new year|202[6-9]/i.test(topicLower);
-    const isChristmas = /christmas|xmas/i.test(topicLower);
-    const isPongal = /pongal|sankranti/i.test(topicLower);
-    const isEid = /eid/i.test(topicLower);
+    const hasGroqFestival = currentPost.source === 'groq' && currentPost.category === 'festival' && currentPost.headline;
+    const cleanFestName = String(baseTopic || '')
+      .replace(/^(happy|merry|warm|wishing\s+you\s+a|festival\s+greetings\s+for)\s+/i, '')
+      .replace(/\b(poster|post|greeting|greetings|wishes|celebration|celebrations|festival|festive|occasion)\b/gi, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    const isServiceLeak = /\b(ai\s+development|ai\s+systems?|custom\s+ai|automation|chatbots?|software\s+development|our\s+capabilities|get\s+a?\s*free\s+quote)\b/i;
 
-    let festiveTitle = 'Happy Diwali: Festival of Lights';
-    let festiveWishes = 'May the divine glow of Diwali illuminate your journey with boundless joy, prosperity, and thriving health.';
+    const festiveTitle = (hasGroqFestival && !isServiceLeak.test(currentPost.headline))
+      ? currentPost.headline
+      : (cleanFestName ? `Wishing You a Joyous ${cleanFestName}` : 'Warm Festive Greetings');
+    const festiveWishes = (hasGroqFestival && currentPost.description && !isServiceLeak.test(currentPost.description))
+      ? currentPost.description
+      : (cleanFestName
+        ? `Warm wishes on ${cleanFestName}—celebrating togetherness, gratitude, and shared joy with our community.`
+        : 'Warm wishes from our team—celebrating togetherness, gratitude, and shared joy with our community.');
 
-    if (isNewYear) {
-      festiveTitle = 'Happy New Year: New Horizons & Growth';
-      festiveWishes = 'Wishing you a magnificent year ahead filled with innovation, breakthrough achievements, and lasting success.';
-    } else if (isChristmas) {
-      festiveTitle = 'Merry Christmas & Season Cheer';
-      festiveWishes = 'Warmest wishes for a joyous holiday season filled with peace, gratitude, and heartwarming moments.';
-    } else if (isPongal) {
-      festiveTitle = 'Happy Pongal & Makar Sankranti';
-      festiveWishes = 'May this auspicious harvest festival bring sweet moments, rich abundance, and bright new beginnings.';
-    } else if (isEid) {
-      festiveTitle = 'Eid Mubarak: Peace, Joy & Harmony';
-      festiveWishes = 'May this blessed occasion bring immense happiness, harmony, and prosperity to you and your family.';
-    }
+    const existingPts = (Array.isArray(currentPost.keyPoints) && currentPost.keyPoints.length > 0 ? currentPost.keyPoints : (Array.isArray(currentPost.points) ? currentPost.points : []))
+      .filter(p => p && !isServiceLeak.test(String(p)))
+      .slice(0, 3);
 
+    adapted.styleId = 'festival-universal-1080';
     adapted.headline = festiveTitle;
-    adapted.headlinePrefix = 'FESTIVE CELEBRATION';
+    adapted.headlinePrefix = (hasGroqFestival && currentPost.headlinePrefix && !isServiceLeak.test(currentPost.headlinePrefix))
+      ? currentPost.headlinePrefix
+      : (cleanFestName ? `${cleanFestName.toUpperCase()} GREETINGS` : 'WARM WISHES');
     adapted.tagline = festiveWishes;
     adapted.description = festiveWishes;
-    adapted.keyPoints = [
-      'Joy, Peace & Festive Prosperity',
-      'Celebrating Shared Milestones Together',
-      brand.companyName ? `Warm Wishes from Team ${brand.companyName}` : 'Warm Wishes from Our Team',
-      'New Opportunities & Brighter Horizons'
+    adapted.serviceName = null;
+    adapted.deliverables = [];
+    adapted.keyPoints = existingPts.length >= 2 ? existingPts : [
+      cleanFestName ? `Joy, Peace & ${cleanFestName} Blessings` : 'Abundant Joy, Peace & Prosperity',
+      'Celebrating Togetherness & Gratitude',
+      brand.companyName ? `Warm Wishes from ${brand.companyName}` : 'Warm Wishes from Our Team'
     ];
-    adapted.cta = brand.websiteUrl ? `Celebrate with Us → ${brand.websiteUrl}` : 'Celebrate with Us';
+    adapted.points = adapted.keyPoints;
+    adapted.cta = (hasGroqFestival && currentPost.cta && !/\b(quote|demo|consult|hire|apply)\b/i.test(currentPost.cta))
+      ? currentPost.cta
+      : 'Celebrate With Us';
     adapted.footerStyle = 'lights';
     adapted.topStyle = 'lights';
     return adapted;

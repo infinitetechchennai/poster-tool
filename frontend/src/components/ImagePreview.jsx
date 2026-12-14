@@ -27,6 +27,7 @@ export default function ImagePreview({
 }) {
   const localCanvasRef = useRef(null);
   const activeCanvasRef = canvasRef || localCanvasRef;
+  const renderSeqRef = useRef(0);
   const [copiedImage, setCopiedImage] = useState(false);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isRendering, setIsRendering] = useState(false);
@@ -38,6 +39,8 @@ export default function ImagePreview({
   // Trigger render whenever any design or content prop changes or background image finishes loading
   useEffect(() => {
     let isCancelled = false;
+    const mySeq = ++renderSeqRef.current;
+    const shouldAbort = () => isCancelled || mySeq !== renderSeqRef.current;
 
     const render = async () => {
       if (!activeCanvasRef.current || !post) return;
@@ -52,12 +55,13 @@ export default function ImagePreview({
           colorPaletteId,
           bgPattern,
           iconType,
-          highResScale: 1
+          highResScale: 1,
+          shouldAbort
         });
       } catch (err) {
         console.error('Canvas render error:', err);
       } finally {
-        if (!isCancelled) setIsRendering(false);
+        if (!shouldAbort()) setIsRendering(false);
       }
     };
 
@@ -111,11 +115,20 @@ export default function ImagePreview({
       <div className="bg-white rounded-2xl border border-slate-200/80 shadow-card p-5 sm:p-6 transition-all flex flex-col">
         {/* Preview Header */}
         <div className="flex items-center justify-between pb-3.5 mb-3 border-b border-slate-100">
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <span className="font-display font-bold text-slate-900 text-sm sm:text-base">
               Live Image Preview
             </span>
-            <span className="text-[11px] font-semibold px-2 py-0.5 rounded-md bg-slate-100 text-slate-600 font-mono">
+            <span
+              data-testid="live-preview-format-badge"
+              className="text-[11px] font-semibold px-2.5 py-0.5 rounded-md bg-teal-50 text-teal-800 border border-teal-200"
+            >
+              {dim.platform ? `${dim.platform} · ` : ''}{dim.formatName || dim.label}
+            </span>
+            <span
+              data-testid="live-preview-dims-badge"
+              className="text-[11px] font-semibold px-2 py-0.5 rounded-md bg-slate-100 text-slate-600 font-mono"
+            >
               {dim.width} × {dim.height} px
             </span>
           </div>
@@ -169,6 +182,10 @@ export default function ImagePreview({
           <div className="relative max-w-full max-h-[500px] flex items-center justify-center shadow-2xl rounded-xl overflow-hidden ring-1 ring-slate-900/10">
             <canvas
               ref={activeCanvasRef}
+              data-rendering={isRendering ? 'true' : 'false'}
+              data-category={post?.category || ''}
+              data-template={styleId || ''}
+              data-topic={post?.topic || ''}
               className="block max-w-full max-h-[500px] w-auto h-auto object-contain transition-transform duration-200"
               style={{
                 aspectRatio: `${dim.width} / ${dim.height}`

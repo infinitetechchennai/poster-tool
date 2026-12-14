@@ -316,6 +316,12 @@ export async function renderServicesPoster1080({
 }) {
   ctx.save();
 
+  const isLandscape = width > height * 1.15;
+  const isStory = height >= width * 1.6;
+  const isPortrait = height > width * 1.1 && !isStory;
+  const marginX = isLandscape ? 48 : 45;
+  const rightX = width - marginX;
+
   // 1. Solid Pure White Background (No artifacts, no border)
   ctx.fillStyle = '#FFFFFF';
   ctx.fillRect(0, 0, width, height);
@@ -334,7 +340,7 @@ export async function renderServicesPoster1080({
     : (Array.isArray(post?.deliverables)
       ? post.deliverables
       : (Array.isArray(post?.points) ? post.points : (Array.isArray(post?.servicePoints) ? post.servicePoints : [])));
-  const displayPoints = rawPoints.slice(0, 5).map(p => {
+  const displayPoints = rawPoints.slice(0, 4).map(p => {
     return typeof p === 'object' && p !== null ? (p.title || p.desc || String(p)) : String(p);
   });
 
@@ -344,62 +350,86 @@ export async function renderServicesPoster1080({
   const phone = post?.phone !== undefined ? String(post.phone).trim() : (brand?.phone ?? '');
   const website = post?.website !== undefined ? String(post.website).trim() : (brand?.websiteUrl ?? '');
 
-  // 3. Render Top Logo (Upper-Right: Strict aspect ratio, right aligned at x=1035)
+  // 3. Render Top Logo (Upper-Right: Strict aspect ratio, right aligned)
+  const maxLogoW = isLandscape ? 240 : 315;
+  const maxLogoH = isLandscape ? 54 : 80;
+  const logoTopY = isLandscape ? 24 : 55;
   if (logoImg && logoImg.width > 0) {
-    const maxLogoW = 315;
-    const maxLogoH = 80;
     const scale = Math.min(maxLogoW / logoImg.width, maxLogoH / logoImg.height);
     const lw = logoImg.width * scale;
     const lh = logoImg.height * scale;
-    const logoX = 1035 - lw;
-    const logoY = 55 + (maxLogoH - lh) / 2;
+    const logoX = rightX - lw;
+    const logoY = logoTopY + (maxLogoH - lh) / 2;
     ctx.drawImage(logoImg, logoX, logoY, lw, lh);
   } else {
-    // Branded text fallback if image not yet loaded
-    ctx.font = '800 28px Inter, system-ui, sans-serif';
+    ctx.font = `800 ${isLandscape ? 22 : 28}px Inter, system-ui, sans-serif`;
     ctx.fillStyle = '#018A83';
     ctx.textAlign = 'right';
-    ctx.fillText('INFINITE TECH AI', 1035, 95);
+    ctx.fillText('INFINITE TECH AI', rightX, logoTopY + 36);
     ctx.textAlign = 'left';
   }
 
-  // 4. Render Main Title (Upper-Left: 38px..64px responsive fitting)
-  const { lines: titleLines, fontSize: titleFontSize } = formatTitleLines(ctx, title, 580, 165);
+  const footerH = isLandscape ? 64 : (isStory ? 104 : 90);
+  const footerY = height - footerH;
+
+  // 4. Render Main Title (Upper-Left)
+  const titleMaxW = isLandscape ? Math.round(width * 0.52) : (isStory ? 620 : 580);
+  const titleMaxH = isLandscape ? 112 : (isStory ? 190 : 165);
+  const { lines: titleLines, fontSize: rawTitleFont } = formatTitleLines(ctx, title, titleMaxW, titleMaxH);
+  const titleFontSize = isLandscape ? Math.min(rawTitleFont, 44) : rawTitleFont;
   ctx.font = `900 ${titleFontSize}px Inter, system-ui, -apple-system, sans-serif`;
   ctx.fillStyle = '#0B0F19';
   ctx.textAlign = 'left';
   const lineSpacing = titleFontSize * 1.08;
-  const titleY = titleLines.length === 1 ? 140 : (titleLines.length === 2 ? 100 : 80);
+  const titleY = isLandscape
+    ? (titleLines.length === 1 ? 74 : (titleLines.length === 2 ? 62 : 52))
+    : (isStory
+      ? (titleLines.length === 1 ? 160 : (titleLines.length === 2 ? 125 : 105))
+      : (titleLines.length === 1 ? 140 : (titleLines.length === 2 ? 100 : 80)));
   for (let i = 0; i < titleLines.length; i++) {
-    ctx.fillText(titleLines[i], 45, titleY + (i * lineSpacing));
+    ctx.fillText(titleLines[i], marginX, titleY + (i * lineSpacing));
   }
+  const titleEndY = titleY + Math.max(0, titleLines.length - 1) * lineSpacing;
 
-  // 5. Render Supporting Heading (Bounded within maxWidth 390 to avoid touching illustration)
-  const { lines: headingLines, fontSize: headingFontSize } = formatSectionHeadingLines(ctx, supportingHeading, 390);
+  // 5. Render Supporting Heading
+  const headingMaxW = isLandscape ? 580 : (isStory ? 920 : (isPortrait ? 430 : 390));
+  const { lines: headingLines, fontSize: rawHeadingFont } = formatSectionHeadingLines(ctx, supportingHeading, headingMaxW);
+  const headingFontSize = isLandscape ? Math.min(rawHeadingFont, 22) : (isStory ? Math.max(rawHeadingFont, 28) : (isPortrait ? Math.max(rawHeadingFont, 25) : rawHeadingFont));
   ctx.font = `800 ${headingFontSize}px Inter, system-ui, -apple-system, sans-serif`;
   ctx.fillStyle = '#018A83';
   ctx.textAlign = 'left';
   const headingLineHeight = headingFontSize * 1.2;
-  const startHeadingY = headingLines.length === 1 ? 280 : 262;
+  const startHeadingY = isLandscape
+    ? Math.max(168, titleEndY + 38)
+    : (isStory
+      ? Math.max(360, titleEndY + 76)
+      : (isPortrait ? Math.max(300, titleEndY + 60) : (headingLines.length === 1 ? 280 : 262)));
   headingLines.forEach((line, idx) => {
-    ctx.fillText(line, 45, startHeadingY + (idx * headingLineHeight));
+    ctx.fillText(line, marginX, startHeadingY + (idx * headingLineHeight));
   });
+  const headingEndY = startHeadingY + Math.max(0, headingLines.length - 1) * headingLineHeight;
 
-  // 6. Render Service Points (Left Column: up to 5 points with clean corridor clearance)
+  // 6. Render Service Points
   const numPoints = displayPoints.length;
-  const startY = headingLines.length > 1 ? 345 : 340;
-  const pointGap = numPoints >= 5 ? 56 : 62;
-  const maxTextW = 338;
+  const startY = isLandscape
+    ? headingEndY + 38
+    : (isStory
+      ? headingEndY + 76
+      : (isPortrait ? headingEndY + 64 : (headingLines.length > 1 ? 345 : 340)));
+  const pointGap = isLandscape
+    ? (numPoints >= 4 ? 44 : 50)
+    : (isStory
+      ? 102
+      : (isPortrait ? (numPoints >= 4 ? 88 : 96) : (numPoints >= 5 ? 56 : 62)));
+  const maxTextW = isLandscape ? 520 : (isStory ? 900 : 338);
 
   displayPoints.forEach((pointText, idx) => {
     const currentY = startY + (idx * pointGap);
-    // Bullet checkmark
-    drawCheckmarkCircle(ctx, 58, currentY - 7, 13, '#018A83');
+    drawCheckmarkCircle(ctx, marginX + 13, currentY - 7, isLandscape ? 11 : 13, '#018A83');
 
-    // Dynamically fit font size (22px down to 16px) so bullet stays strictly left of x=422
-    let pointFontSize = 22;
+    let pointFontSize = isLandscape ? 21 : (isStory ? 27 : (isPortrait ? 24 : 22));
     ctx.font = `700 ${pointFontSize}px Inter, system-ui, -apple-system, sans-serif`;
-    while (ctx.measureText(pointText).width > maxTextW && pointFontSize > 16) {
+    while (ctx.measureText(pointText).width > maxTextW && pointFontSize > (isLandscape ? 15 : (isStory ? 21 : 16))) {
       pointFontSize -= 1;
       ctx.font = `700 ${pointFontSize}px Inter, system-ui, -apple-system, sans-serif`;
     }
@@ -408,9 +438,8 @@ export async function renderServicesPoster1080({
     ctx.textAlign = 'left';
 
     if (ctx.measureText(pointText).width <= maxTextW) {
-      ctx.fillText(pointText, 84, currentY);
+      ctx.fillText(pointText, marginX + 39, currentY);
     } else {
-      // Wrap cleanly onto 2 lines at word boundary so nothing is ever clipped or overlaps illustration
       const words = pointText.split(/\s+/);
       let line1 = words[0] || '';
       let splitIdx = words.length;
@@ -429,28 +458,61 @@ export async function renderServicesPoster1080({
         while (ctx.measureText(l2).width > maxTextW && l2.length > 8) {
           l2 = l2.replace(/\s+\S+$/, '') + '…';
         }
-        ctx.fillText(line1, 84, currentY - 7);
-        ctx.fillText(l2, 84, currentY + pointFontSize - 3);
+        ctx.fillText(line1, marginX + 39, currentY - 7);
+        ctx.fillText(l2, marginX + 39, currentY + pointFontSize - 3);
       } else {
-        ctx.fillText(line1, 84, currentY);
+        ctx.fillText(line1, marginX + 39, currentY);
       }
     }
   });
+  const lastPointY = numPoints > 0 ? startY + (numPoints - 1) * pointGap : headingEndY + 24;
 
-  // 7. Render CTA Button (Lower-Left: dynamic width & font scaling so text never clips pill edges)
-  const ctaX = 45;
-  const ctaY = 665;
-  const ctaH = 66;
-  const maxCtaW = 390; // Keeps 5px clearance from illustration at x=440
-  let ctaFontSize = 25;
+  // 7. Render Illustration (Story centers illustration vertically in middle-lower band; others right column)
+  const illustAreaX = isLandscape ? 655 : (isStory ? 175 : 440);
+  const illustAreaY = isLandscape ? 80 : (isStory ? Math.max(lastPointY + 42, 760) : (isPortrait ? 235 : 175));
+  const illustAreaW = isLandscape ? (rightX - illustAreaX) : (isStory ? 730 : 595);
+  const groundY = isLandscape
+    ? (footerY - 94)
+    : (isStory
+      ? Math.min(footerY - 390, illustAreaY + 560)
+      : (isPortrait ? Math.round(height * 0.69) : 706));
+  const illustAreaH = Math.max(240, groundY - illustAreaY);
+
+  if (illustImg && illustImg.width > 0) {
+    const scale = Math.min(illustAreaW / illustImg.width, illustAreaH / illustImg.height);
+    const iw = illustImg.width * scale;
+    const ih = illustImg.height * scale;
+    const ix = illustAreaX + (illustAreaW - iw) / 2;
+    const iy = illustAreaY + (illustAreaH - ih);
+    ctx.drawImage(illustImg, ix, iy, iw, ih);
+  }
+
+  // Ground line under illustration
+  ctx.strokeStyle = '#0F172A';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(isLandscape ? illustAreaX - 10 : (isStory ? 140 : 430), groundY);
+  ctx.lineTo(isStory ? width - 140 : rightX - 5, groundY);
+  ctx.stroke();
+
+  // 8. Render CTA Button
+  const ctaH = isLandscape ? 52 : (isStory ? 76 : 66);
+  const maxCtaW = isLandscape ? 380 : (isStory ? 540 : 390);
+  let ctaFontSize = isLandscape ? 20 : (isStory ? 27 : 25);
   ctx.font = `800 ${ctaFontSize}px Inter, system-ui, -apple-system, sans-serif`;
   let textW = ctx.measureText(ctaText).width;
-  while (textW + 48 > maxCtaW && ctaFontSize > 17) {
+  while (textW + 48 > maxCtaW && ctaFontSize > 15) {
     ctaFontSize -= 1;
     ctx.font = `800 ${ctaFontSize}px Inter, system-ui, -apple-system, sans-serif`;
     textW = ctx.measureText(ctaText).width;
   }
-  const ctaW = Math.min(maxCtaW, Math.max(330, Math.ceil(textW + 52)));
+  const ctaW = Math.min(maxCtaW, Math.max(isLandscape ? 250 : 330, Math.ceil(textW + 52)));
+  const ctaX = isStory ? Math.round((width - ctaW) / 2) : marginX;
+  const ctaY = isLandscape
+    ? Math.min(footerY - ctaH - 22, Math.max(lastPointY + 30, 420))
+    : (isStory
+      ? groundY + 62
+      : (isPortrait ? Math.min(footerY - 260, Math.max(lastPointY + 48, 695)) : Math.min(648, Math.max(lastPointY + 42, 628))));
   ctx.fillStyle = '#018A83';
   if (ctx.roundRect) {
     ctx.beginPath();
@@ -466,61 +528,55 @@ export async function renderServicesPoster1080({
   ctx.fillText(ctaText, ctaX + (ctaW / 2), ctaY + Math.round((ctaH + ctaFontSize * 0.72) / 2));
   ctx.textAlign = 'left';
 
-  // 8. Render Right Column Illustration
-  const illustAreaX = 440;
-  const illustAreaY = 175;
-  const illustAreaW = 595;
-  const illustAreaH = 585;
-
-  if (illustImg && illustImg.width > 0) {
-    const scale = Math.min(illustAreaW / illustImg.width, illustAreaH / illustImg.height);
-    const iw = illustImg.width * scale;
-    const ih = illustImg.height * scale;
-    const ix = illustAreaX + (illustAreaW - iw) / 2;
-    const iy = illustAreaY + (illustAreaH - ih); // Aligned to ground line
-    ctx.drawImage(illustImg, ix, iy, iw, ih);
-  }
-
-  // Ground line under illustration
-  ctx.strokeStyle = '#0F172A';
-  ctx.lineWidth = 3;
-  ctx.beginPath();
-  ctx.moveTo(430, 760);
-  ctx.lineTo(1030, 760);
-  ctx.stroke();
-
   // 9. Render Motivational Quote Above Footer (only when present)
   if (quoteText) {
-    const { lines: sloganLines, fontSize: sloganFontSize } = formatSloganLines(ctx, quoteText, 960, 70);
-    ctx.font = `800 ${sloganFontSize}px Inter, system-ui, -apple-system, sans-serif`;
-    ctx.fillStyle = '#0B0F19';
-    ctx.textAlign = 'center';
-    const sloganLineHeight = sloganFontSize * 1.35;
-    const startSloganY = sloganLines.length === 1 ? 875 : (sloganLines.length === 2 ? 860 : 848);
-    sloganLines.forEach((line, idx) => {
-      ctx.fillText(line, width / 2, startSloganY + (idx * sloganLineHeight));
-    });
-    ctx.textAlign = 'left';
+    if (isLandscape) {
+      const qMaxW = rightX - illustAreaX + 36;
+      const { lines: sloganLines, fontSize: rawSloganFont } = formatSloganLines(ctx, quoteText, qMaxW, 66);
+      const sloganFontSize = Math.min(rawSloganFont, height >= 660 ? 21 : 20);
+      ctx.font = `800 ${sloganFontSize}px Inter, system-ui, -apple-system, sans-serif`;
+      ctx.fillStyle = '#0B0F19';
+      ctx.textAlign = 'center';
+      const sloganLineHeight = sloganFontSize * 1.28;
+      const qCenterX = illustAreaX + (rightX - illustAreaX) / 2;
+      const startSloganY = groundY + (sloganLines.length === 1 ? 52 : 38);
+      sloganLines.slice(0, 2).forEach((line, idx) => {
+        ctx.fillText(line, qCenterX, startSloganY + (idx * sloganLineHeight));
+      });
+      ctx.textAlign = 'left';
+    } else {
+      const { lines: sloganLines, fontSize: rawSloganFont } = formatSloganLines(ctx, quoteText, width - 120, 74);
+      const sloganFontSize = isStory ? Math.max(rawSloganFont, 25) : (isPortrait ? Math.max(rawSloganFont, 24) : rawSloganFont);
+      ctx.font = `800 ${sloganFontSize}px Inter, system-ui, -apple-system, sans-serif`;
+      ctx.fillStyle = '#0B0F19';
+      ctx.textAlign = 'center';
+      const sloganLineHeight = sloganFontSize * 1.35;
+      const midBandY = isStory
+        ? Math.round((ctaY + ctaH + footerY) / 2)
+        : Math.round((groundY + footerY) / 2);
+      const startSloganY = midBandY - ((sloganLines.length - 1) * sloganLineHeight) / 2 + 6;
+      sloganLines.forEach((line, idx) => {
+        ctx.fillText(line, width / 2, startSloganY + (idx * sloganLineHeight));
+      });
+      ctx.textAlign = 'left';
+    }
   }
 
-  // 10. Render Fixed Bottom Footer Bar (18px weight 600)
-  const footerH = 90;
-  const footerY = height - footerH;
+  // 10. Render Fixed Bottom Footer Bar
   ctx.fillStyle = '#018A83';
   ctx.fillRect(0, footerY, width, footerH);
 
-  // Left Footer Text: Reach Us
-  ctx.font = '600 18px Inter, system-ui, -apple-system, sans-serif';
+  ctx.font = `600 ${isLandscape ? 18 : (isStory ? 21 : 19)}px Inter, system-ui, -apple-system, sans-serif`;
   ctx.fillStyle = '#FFFFFF';
+  const footerTextY = footerY + Math.round(footerH * 0.58);
   if (phone) {
     ctx.textAlign = 'left';
-    ctx.fillText(`Reach Us : ${phone}`, 45, footerY + 52);
+    ctx.fillText(`Reach Us : ${phone}`, marginX, footerTextY);
   }
 
-  // Right Footer Text: Website
   if (website) {
     ctx.textAlign = 'right';
-    ctx.fillText(`web : ${website}`, 1035, footerY + 52);
+    ctx.fillText(`web : ${website}`, rightX, footerTextY);
   }
   ctx.textAlign = 'left';
 

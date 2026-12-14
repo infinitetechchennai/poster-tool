@@ -1349,38 +1349,29 @@ export function generateSmartCategoryContent(headline = '', category = 'hiring',
   const isFestival = (category === 'festival' && !isExplicitTechOrHiring) || isFestivalTopic;
 
   if (isFestival) {
-    const isDiwali = /diwali|deepavali/i.test(headline);
-    const isPongal = /pongal|sankranti/i.test(headline);
-    const isNewYear = /new year/i.test(headline);
-    const isChristmas = /christmas|xmas/i.test(headline);
-    const isEid = /eid/i.test(headline);
+    const cleanFestName = String(headline || '')
+      .replace(/^(happy|merry|warm|wishing\s+you\s+a|festival\s+greetings\s+for)\s+/i, '')
+      .replace(/\b(poster|post|greeting|greetings|wishes|celebration|celebrations|festival|festive|occasion)\b/gi, '')
+      .replace(/\s+/g, ' ')
+      .trim();
 
-    let festiveTitle = headline.trim() || 'Festive Greetings & Celebrations';
-    let festiveWishes = 'Wishing you and your loved ones abundant joy, peace, prosperity, and continued success.';
-
-    if (isDiwali) {
-      festiveTitle = 'Happy Diwali: Festival of Lights';
-      festiveWishes = 'May the divine glow of Diwali illuminate your journey with boundless joy, prosperity, and thriving health.';
-    } else if (isPongal) {
-      festiveTitle = 'Happy Pongal & Makar Sankranti';
-      festiveWishes = 'May this auspicious harvest festival bring sweet moments, rich abundance, and bright new beginnings.';
-    } else if (isNewYear) {
-      festiveTitle = 'Happy New Year: New Horizons & Growth';
-      festiveWishes = 'Wishing you a magnificent year ahead filled with innovation, breakthrough achievements, and lasting success.';
-    } else if (isChristmas) {
-      festiveTitle = 'Merry Christmas & Season Cheer';
-      festiveWishes = 'Warmest wishes for a joyous holiday season filled with peace, gratitude, and heartwarming moments.';
-    } else if (isEid) {
-      festiveTitle = 'Eid Mubarak: Peace, Joy & Harmony';
-      festiveWishes = 'May this blessed occasion bring immense happiness, harmony, and prosperity to you and your family.';
-    }
+    const festiveTitle = /^merry\s+christmas/i.test(headline)
+      ? 'Merry Christmas & Season’s Greetings'
+      : (/^eid\s+mubarak/i.test(headline)
+        ? 'Eid Mubarak — Peace, Joy & Harmony'
+        : (cleanFestName ? `Wishing You a Joyous ${cleanFestName}` : 'Warm Festive Greetings'));
+    const festiveWishes = cleanFestName
+      ? `Warm wishes on ${cleanFestName} from our team—celebrating togetherness, gratitude, and shared joy with our community.`
+      : 'Warm wishes from our team—celebrating togetherness, gratitude, and shared joy with our community.';
 
     return {
       category: 'festival',
       headline: festiveTitle,
-      headlinePrefix: 'FESTIVE CELEBRATION',
+      headlinePrefix: cleanFestName ? `${cleanFestName.toUpperCase()} GREETINGS` : 'WARM WISHES',
       role: null,
       roleTitle: null,
+      serviceName: null,
+      deliverables: [],
       experience: null,
       salary: null,
       fresherSalary: null,
@@ -1390,12 +1381,16 @@ export function generateSmartCategoryContent(headline = '', category = 'hiring',
       tagline: festiveWishes,
       description: festiveWishes,
       keyPoints: [
-        `Joy, Peace & Festive Prosperity`,
-        'Celebrating Shared Milestones Together',
-        brandConfig.companyName ? `Warm Wishes from Team ${brandConfig.companyName}` : 'Warm Wishes from Our Team',
-        'New Opportunities & Brighter Horizons'
+        cleanFestName ? `Joy, Peace & ${cleanFestName} Blessings` : 'Abundant Joy, Peace & Prosperity',
+        'Celebrating Togetherness & Gratitude',
+        brandConfig.companyName ? `Warm Wishes from ${brandConfig.companyName}` : 'Warm Wishes from Our Team'
       ],
-      cta: brandConfig.websiteUrl ? `Celebrate with Us → ${brandConfig.websiteUrl}` : 'Celebrate with Us',
+      points: [
+        cleanFestName ? `Joy, Peace & ${cleanFestName} Blessings` : 'Abundant Joy, Peace & Prosperity',
+        'Celebrating Togetherness & Gratitude',
+        brandConfig.companyName ? `Warm Wishes from ${brandConfig.companyName}` : 'Warm Wishes from Our Team'
+      ],
+      cta: 'Celebrate With Us',
       websiteUrl: brandConfig.websiteUrl || ''
     };
   }
