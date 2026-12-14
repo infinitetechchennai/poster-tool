@@ -1,0 +1,372 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>InfiniteTech AI — Reusable Professional Poster Template System</title>
+  <meta name="description" content="Enterprise-grade template-based marketing poster platform for InfiniteTech AI with 5 fixed reusable social templates, platform presets, and Pollinations AI integration.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700;800;900&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+
+  <!-- Top Navigation Bar -->
+  <header class="app-header">
+    <div class="header-left">
+      <div class="logo-wrapper">
+        <img src="/logo.png" alt="InfiniteTech AI Logo" class="brand-logo" id="headerLogo">
+      </div>
+      <div class="header-divider"></div>
+      <div class="header-title-box">
+        <h1 class="header-title">Poster Studio</h1>
+        <span class="header-subtitle">5 Fixed Social Creatives &bull; Multi-Platform Presets &bull; Pollinations AI</span>
+      </div>
+    </div>
+    <div class="header-right">
+      <div class="status-indicator">
+        <span class="pulse-dot"></span>
+        <span class="status-text">PostgreSQL: 487 Commercial Keywords</span>
+      </div>
+      <a href="#studio-section" class="btn btn-outline" id="btnGoToStudio">Jump to Studio</a>
+      <button class="btn btn-primary" id="btnHeaderExport">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
+        Export Poster
+      </button>
+    </div>
+  </header>
+
+  <!-- Main Container -->
+  <main class="app-layout">
+
+    <!-- STEP 1: Five Fixed Reusable Social Templates Selection -->
+    <section class="section-container" id="templates-section">
+      <div class="section-header">
+        <div class="step-badge">STEP 1</div>
+        <div class="section-title-wrap">
+          <h2 class="section-title">Manual Template Selection</h2>
+          <p class="section-description">Choose one of the 5 fixed social marketing creatives. Switching templates preserves all entered text, visual assets, and selected presets.</p>
+        </div>
+        <div class="active-template-badge" id="activeTemplateBadge">
+          Selected: <strong id="selectedTemplateLabel">Corporate Services</strong>
+        </div>
+      </div>
+
+      <!-- 5 Template Preview Cards Grid -->
+      <div class="templates-grid" id="templatesGrid">
+        <!-- Injected via JavaScript -->
+      </div>
+    </section>
+
+    <!-- STEP 2: Commercial Keyword & Search Intent Integration -->
+    <section class="section-container" id="keywords-section">
+      <div class="section-header">
+        <div class="step-badge">STEP 2</div>
+        <div class="section-title-wrap">
+          <h2 class="section-title">Excel Content & Intent Source</h2>
+          <p class="section-description">Select from the 487 high-priority commercial intent keywords sourced from the CEO workbooks, or trigger the 20+ search intent expansion engine.</p>
+        </div>
+      </div>
+
+      <div class="keyword-selector-panel">
+        <div class="keyword-controls-bar">
+          <div class="search-input-wrap">
+            <svg class="search-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
+            <input type="text" id="keywordSearchInput" class="form-input" placeholder="Search keywords by text or ID (e.g. KW00001, software, cloud)...">
+          </div>
+
+          <div class="cluster-dropdown-wrap">
+            <select id="clusterSelect" class="form-select">
+              <option value="">All Strategic Clusters (All 487 Commercial)</option>
+            </select>
+          </div>
+
+          <button id="btnQuickFillSample" class="btn btn-secondary">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="23 4 23 10 17 10"></polyline><polyline points="1 20 1 14 7 14"></polyline><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path></svg>
+            Sample Keyword
+          </button>
+        </div>
+
+        <!-- Selected Keyword Summary Card -->
+        <div class="keyword-active-card" id="activeKeywordCard">
+          <div class="kw-card-main">
+            <div class="kw-id-pill" id="kwIdDisplay">KW00001</div>
+            <div class="kw-text" id="kwTextDisplay">custom software development services</div>
+            <div class="kw-cluster-tag" id="kwClusterDisplay">Cluster: Enterprise Architecture</div>
+          </div>
+          <div class="kw-card-metrics">
+            <div class="kw-metric-box">
+              <span class="metric-label">Avg. Monthly Searches</span>
+              <span class="metric-val" id="kwSearchVolumeDisplay">2,400 / mo</span>
+            </div>
+            <div class="kw-metric-box">
+              <span class="metric-label">Commercial Intent</span>
+              <span class="metric-val text-teal" id="kwIntentScoreDisplay">5.0 / 5.0</span>
+            </div>
+            <div class="kw-metric-box">
+              <span class="metric-label">Top of Page Bid</span>
+              <span class="metric-val" id="kwBidRangeDisplay">$14.50 - $48.20</span>
+            </div>
+          </div>
+          <div class="kw-card-actions">
+            <button class="btn btn-primary" id="btnExpandIntents">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="16"></line><line x1="8" y1="12" x2="16" y2="12"></line></svg>
+              Expand Search Intents (20+ Validated)
+            </button>
+          </div>
+        </div>
+
+        <!-- Expanded Intents Drawer -->
+        <div class="intents-container" id="intentsContainer" style="display: none;">
+          <div class="intents-header">
+            <h3 class="intents-title">Validated Search Intents (<span id="intentsCount">20</span> Available)</h3>
+            <span class="intents-subtitle">Filtered with &ge; 0.82 semantic deduplication & factual claims filter</span>
+            <button class="btn-icon" id="btnCloseIntents">&times;</button>
+          </div>
+          <div class="intents-grid" id="intentsList">
+            <!-- Injected via JavaScript -->
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- STEP 3 & 4: Interactive Poster Studio & Live Responsive Canvas -->
+    <section class="section-container" id="studio-section">
+      <div class="section-header">
+        <div class="step-badge">STEP 3</div>
+        <div class="section-title-wrap">
+          <h2 class="section-title">Poster Studio & Live Canvas</h2>
+          <p class="section-description">Select platform preset, edit content, and generate AI visuals. The layout adapts dynamically across portrait, square, story, and landscape formats.</p>
+        </div>
+      </div>
+
+      <!-- Platform & Format Presets Bar (Phase 4) -->
+      <div class="presets-panel">
+        <div class="presets-title-row">
+          <span class="presets-label">Target Platform & Format Preset:</span>
+          <span class="presets-current" id="currentPresetNameDisplay">Instagram Feed Portrait (1080&times;1350 &bull; 4:5)</span>
+        </div>
+        <div class="presets-buttons-grid" id="presetsButtonsGrid">
+          <!-- Injected via JavaScript -->
+        </div>
+      </div>
+
+      <div class="studio-workspace">
+
+        <!-- Left Column: Content Form & Visual Asset Generator -->
+        <div class="studio-editor-pane">
+          <div class="editor-header">
+            <div class="editor-title-wrap">
+              <h3 class="editor-title">Editable Content Fields</h3>
+              <span class="editor-hint">Changes update the live preview instantly</span>
+            </div>
+            <button class="btn btn-sm btn-ghost" id="btnResetToDefaults">Reset to Sample</button>
+          </div>
+
+          <form id="posterForm" class="editor-form" onsubmit="return false;">
+
+            <!-- Campaign Label -->
+            <div class="form-group">
+              <div class="form-label-row">
+                <label for="inputCampaignLabel" class="form-label">Campaign / Initiative Label</label>
+                <span class="char-counter" id="counterCampaignLabel">0 / 64</span>
+              </div>
+              <input type="text" id="inputCampaignLabel" class="form-input" placeholder="e.g. STRATEGIC TECH INITIATIVE &bull; 2026" maxlength="64">
+            </div>
+
+            <!-- Kicker / Category Header -->
+            <div class="form-group">
+              <div class="form-label-row">
+                <label for="inputHeader" class="form-label">Kicker / Category Tag</label>
+                <span class="char-counter" id="counterHeader">0 / 128</span>
+              </div>
+              <input type="text" id="inputHeader" class="form-input" placeholder="e.g. ENTERPRISE ARCHITECTURE" maxlength="128">
+            </div>
+
+            <!-- Primary Headline / Title -->
+            <div class="form-group">
+              <div class="form-label-row">
+                <label for="inputTitle" class="form-label">
+                  Primary Headline / Title
+                  <span class="required">*</span>
+                </label>
+                <div class="overflow-badge badge-green" id="badgeTitleOverflow">Optimal Fit</div>
+                <span class="char-counter" id="counterTitle">0 / 256</span>
+              </div>
+              <textarea id="inputTitle" class="form-textarea" rows="2" placeholder="e.g. THE RIGHT SOFTWARE MOVE IN 2026?" maxlength="256"></textarea>
+              <div class="overflow-feedback" id="feedbackTitle">Optimal headline length is under 55 characters for maximum typographic punch.</div>
+            </div>
+
+            <!-- Subtitle / Value Proposition Description -->
+            <div class="form-group">
+              <div class="form-label-row">
+                <label for="inputDescription" class="form-label">
+                  Subtitle / Value Proposition
+                  <span class="required">*</span>
+                </label>
+                <div class="overflow-badge badge-green" id="badgeDescOverflow">Optimal Fit</div>
+                <span class="char-counter" id="counterDescription">0 / 500</span>
+              </div>
+              <textarea id="inputDescription" class="form-textarea" rows="2" placeholder="e.g. Modernize legacy workflows with dedicated engineering squads, zero architectural debt, and verified reliability." maxlength="500"></textarea>
+              <div class="overflow-feedback" id="feedbackDescription">Recommended under 140 characters for balanced social whitespace.</div>
+            </div>
+
+            <!-- Benefit Points (3 to 5 Bullets) -->
+            <div class="form-group">
+              <div class="form-label-row">
+                <label class="form-label">
+                  Key Benefit Points / Floating Badges (3 to 5 items)
+                  <span class="required">*</span>
+                </label>
+                <span class="bullets-count" id="bulletsCountDisplay">3 / 5 Bullets</span>
+              </div>
+              <div class="bullets-list" id="bulletsListContainer">
+                <!-- Bullet rows generated via JS -->
+              </div>
+              <div class="bullets-actions">
+                <button type="button" class="btn btn-sm btn-outline" id="btnAddBullet">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
+                  Add Point
+                </button>
+              </div>
+            </div>
+
+            <!-- Call to Action (CTA) -->
+            <div class="form-group">
+              <div class="form-label-row">
+                <label for="inputCta" class="form-label">
+                  Call-To-Action Button Text
+                  <span class="required">*</span>
+                </label>
+                <div class="overflow-badge badge-green" id="badgeCtaOverflow">Optimal Fit</div>
+                <span class="char-counter" id="counterCta">0 / 128</span>
+              </div>
+              <input type="text" id="inputCta" class="form-input" placeholder="e.g. Explore The Program" maxlength="128">
+            </div>
+
+            <!-- Pollinations AI Visual Studio (Phase 6) -->
+            <div class="pollinations-panel">
+              <div class="pollinations-header">
+                <div class="pollinations-title">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg>
+                  Hero Visual Asset (Pollinations AI / Upload)
+                </div>
+                <span class="pollinations-badge" id="pollinationsStatusBadge">Local Asset Active</span>
+              </div>
+
+              <div class="pollinations-controls">
+                <div class="form-group">
+                  <label class="form-label">Pollinations Model & Pricing:</label>
+                  <select id="pollinationsModelSelect" class="form-select">
+                    <option value="black-forest-labs/flux.1-schnell">FLUX.1 Schnell &bull; 0.002 Pollen (Fast & High Quality)</option>
+                    <option value="tongyi-mai/z-image-turbo">Z-Image Turbo &bull; 0.004 Pollen (Alibaba)</option>
+                    <option value="microsoft/mai-image-2.6-flash">MAI Image 2.6 Flash &bull; Micro-cost (Microsoft)</option>
+                    <option value="black-forest-labs/flux.1.1-pro">FLUX 1.1 Pro &bull; 0.03 Pollen</option>
+                  </select>
+                </div>
+
+                <div class="form-group">
+                  <div class="form-label-row">
+                    <label class="form-label">Visual Art Prompt:</label>
+                    <button type="button" class="btn btn-sm btn-ghost" id="btnAutoComposePrompt">Auto-Compose for Template</button>
+                  </div>
+                  <input type="text" id="inputPollinationsPrompt" class="form-input" placeholder="e.g. Enterprise software architect at minimalist desk, soft studio lighting..." />
+                  <span class="field-hint">Generates clean imagery without baked-in text, leaving room for deterministic typography.</span>
+                </div>
+
+                <div class="pollinations-action-row">
+                  <button type="button" class="btn btn-secondary" id="btnGenerateAiImage">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg>
+                    Generate with Pollinations
+                  </button>
+
+                  <label class="btn btn-outline" style="cursor: pointer;">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="17 8 12 3 7 8"></polyline><line x1="12" y1="3" x2="12" y2="15"></line></svg>
+                    Upload Custom Image
+                    <input type="file" id="inputFileUpload" accept="image/*" style="display: none;" />
+                  </label>
+
+                  <button type="button" class="btn btn-sm btn-ghost" id="btnResetToLocalHero">Reset to Default</button>
+                </div>
+              </div>
+            </div>
+
+          </form>
+        </div>
+
+        <!-- Right Column: Live Poster Canvas & Actions -->
+        <div class="studio-canvas-pane">
+          <div class="canvas-toolbar">
+            <div class="canvas-status">
+              <span class="canvas-indicator"></span>
+              <span id="canvasStatusText">Live Vector HTML/CSS Preview</span>
+            </div>
+            <div class="canvas-zoom-controls">
+              <button class="zoom-btn" id="btnZoomOut" title="Zoom Out">-</button>
+              <span class="zoom-level" id="zoomLevelDisplay">55%</span>
+              <button class="zoom-btn" id="btnZoomIn" title="Zoom In">+</button>
+              <button class="zoom-btn" id="btnZoomFit" title="Fit to Pane">Fit</button>
+            </div>
+          </div>
+
+          <!-- Poster Preview Stage -->
+          <div class="canvas-stage" id="canvasStage">
+            <div class="poster-frame-wrapper" id="posterFrameWrapper">
+              <iframe id="posterPreviewIframe" class="poster-iframe" title="Live Poster Preview" src="about:blank"></iframe>
+            </div>
+          </div>
+
+          <!-- Bottom Action Bar -->
+          <div class="canvas-actions-bar">
+            <div class="action-info">
+              <span class="info-title">Deterministic Headless Chrome Render</span>
+              <span class="info-specs" id="exportSpecsDisplay">1080 &times; 1350 px &bull; 300 DPI High-Res PNG</span>
+            </div>
+            <div class="action-buttons">
+              <button class="btn btn-secondary" id="btnOpenNewTab">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path><polyline points="15 3 21 3 21 9"></polyline><line x1="10" y1="14" x2="21" y2="3"></line></svg>
+                Preview in Tab
+              </button>
+              <button class="btn btn-primary btn-lg" id="btnExportPoster">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
+                <span id="btnExportText">Download Poster (PNG)</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+      </div>
+    </section>
+
+    <!-- STEP 5: Rendered Posters Library Gallery -->
+    <section class="section-container" id="library-section">
+      <div class="section-header">
+        <div class="step-badge">GALLERY</div>
+        <div class="section-title-wrap">
+          <h2 class="section-title">Rendered Marketing Posters Gallery</h2>
+          <p class="section-description">High-resolution deterministic renders exported from the InfiniteTech AI platform.</p>
+        </div>
+      </div>
+
+      <div class="rendered-gallery-grid" id="renderedGalleryGrid">
+        <!-- Rendered sample cards -->
+      </div>
+    </section>
+
+  </main>
+
+  <!-- Notification Toast -->
+  <div class="toast-container" id="toastContainer"></div>
+
+  <!-- Loading Overlay -->
+  <div class="loading-overlay" id="loadingOverlay" style="display: none;">
+    <div class="spinner-box">
+      <div class="spinner"></div>
+      <div class="spinner-text" id="loadingText">Rendering high-resolution poster with Headless Chrome...</div>
+    </div>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

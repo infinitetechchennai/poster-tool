@@ -20,6 +20,7 @@ __pycache__/
 .pytest_cache/
 backend/__pycache__/
 backend/*/__pycache__/
+**/__pycache__/
 
 # OS & IDE
 .DS_Store
@@ -29,3 +30,7 @@ backend/*/__pycache__/
 output_posters/*.png
 output_posters/*.pdf
 assets/generated-images/pollinations_*.jpg
+
+# Database Backups
+backend/database/backups/*.dump
+backend/database/backups/*.sql
