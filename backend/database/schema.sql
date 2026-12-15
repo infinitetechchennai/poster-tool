@@ -262,3 +262,33 @@ CREATE TABLE IF NOT EXISTS posters (
     dimensions_height INTEGER NOT NULL DEFAULT 1350,
     rendered_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+CREATE OR REPLACE VIEW public.v_commercial_keywords AS
+ SELECT keyword_id,
+    keyword_text,
+    cluster_name,
+    primary_intent_estimated,
+    secondary_intent,
+    searcher_persona,
+    business_problem,
+    likely_industry,
+    buying_stage,
+    business_relevance_score,
+    commercial_intent_score,
+    service_fit,
+    priority,
+    research_confidence,
+    recommended_action,
+    currency,
+    avg_monthly_searches,
+    three_month_change,
+    yoy_change,
+    competition_tier,
+    competition_indexed,
+    bid_low_range,
+    bid_high_range,
+    source_row_id,
+    created_at,
+    updated_at
+   FROM public.keywords
+  WHERE ((primary_intent_estimated)::text = ANY ((ARRAY['Commercial investigation'::character varying, 'Commercial investigation / possible integration'::character varying, 'Transactional / commercial investigation'::character varying])::text[]));
