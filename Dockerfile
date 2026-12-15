@@ -40,13 +40,12 @@ COPY shared ./shared
 COPY engine ./engine
 COPY templates ./templates
 COPY assets ./assets
-COPY data ./data
 
 # Copy built frontend static bundle
 COPY --from=frontend-builder /build/frontend/dist ./static
 
 # Ensure persistent runtime directories exist
-RUN mkdir -p /app/output_posters /app/assets/generated-images /app/backend/database
+RUN mkdir -p /app/data /app/output_posters /app/assets/generated-images /app/backend/database
 
 EXPOSE 5006
 
