@@ -772,14 +772,36 @@ def delete_saved_poster(poster_id: str):
 
 
 # Static Mounts
+os.makedirs(settings.ASSETS_DIR, exist_ok=True)
+os.makedirs(settings.GENERATED_IMAGES_DIR, exist_ok=True)
+os.makedirs(settings.OUTPUT_DIR, exist_ok=True)
+_static_dir = os.path.join(settings.BASE_DIR, "static")
+os.makedirs(_static_dir, exist_ok=True)
+
 app.mount("/assets", StaticFiles(directory=settings.ASSETS_DIR), name="assets")
 app.mount("/output_posters", StaticFiles(directory=settings.OUTPUT_DIR), name="output_posters")
-app.mount("/static", StaticFiles(directory=os.path.join(settings.BASE_DIR, "static"), html=True), name="static")
+app.mount("/static", StaticFiles(directory=_static_dir, html=True), name="static")
+
+_images_ai_dir = os.path.join(_static_dir, "images_ai")
+if os.path.isdir(_images_ai_dir):
+    app.mount("/images_ai", StaticFiles(directory=_images_ai_dir), name="images_ai")
+
+
+@app.get("/favicon.svg")
+def get_favicon():
+    """Serve frontend favicon when built into static directory."""
+    fav_file = os.path.join(_static_dir, "favicon.svg")
+    if os.path.exists(fav_file):
+        return FileResponse(fav_file, media_type="image/svg+xml")
+    raise HTTPException(status_code=404, detail="Favicon not found")
+
 
 @app.get("/logo.png")
 def get_logo():
     """Serve official InfiniteTech AI logo asset."""
     logo_file = os.path.join(settings.BASE_DIR, "logo.png")
+    if not os.path.exists(logo_file):
+        logo_file = os.path.join(settings.ASSETS_DIR, "logo.png")
     return FileResponse(logo_file, media_type="image/png")
 
 @app.get("/")

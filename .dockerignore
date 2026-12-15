@@ -1,0 +1,36 @@
+# Version control & CI/CD
+.git
+.github
+.gitignore
+
+# Secrets & local environment
+.env
+backend/.env
+frontend/.env
+*.env.local
+
+# Dependencies & caches
+node_modules
+frontend/node_modules
+.venv
+venv
+__pycache__
+*.pyc
+*.pyo
+.pytest_cache
+
+# Build outputs & logs
+dist
+frontend/dist
+static
+logs
+*.log
+npm-debug.log*
+
+# Local runtime databases & generated test artifacts
+*.db
+*.sqlite
+*.sqlite3
+backend/database/*.db
+output_posters/*
+!output_posters/.gitkeep

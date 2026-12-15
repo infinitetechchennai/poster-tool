@@ -1,0 +1,158 @@
+name: Build & Deploy Poster Studio to VPS
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+env:
+  REGISTRY: ghcr.io
+  CONTAINER_NAME: poster-studio-app
+  DEFAULT_PORT: "5006"
+
+jobs:
+  build-and-push:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      image_tag: ${{ steps.meta.outputs.image_tag }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Compute lowercase GHCR image tag
+        id: meta
+        run: |
+          REPO_LOWER=$(echo "${{ github.repository }}" | tr '[:upper:]' '[:lower:]')
+          echo "image_tag=${{ env.REGISTRY }}/${REPO_LOWER}:latest" >> "$GITHUB_OUTPUT"
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build and push Docker image
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: ./Dockerfile
+          push: true
+          tags: ${{ steps.meta.outputs.image_tag }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  deploy-to-server:
+    needs: build-and-push
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Deploy pre-built container to VPS over SSH
+        uses: appleboy/ssh-action@v1.0.3
+        env:
+          GHCR_USER: ${{ github.actor }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          IMAGE_TAG: ${{ needs.build-and-push.outputs.image_tag }}
+          CONTAINER_NAME: ${{ env.CONTAINER_NAME }}
+          SERVER_APP_DIR: ${{ secrets.SERVER_APP_DIR }}
+          APP_PORT: ${{ secrets.APP_PORT || env.DEFAULT_PORT }}
+          PGDATABASE: ${{ secrets.PGDATABASE }}
+          PGUSER: ${{ secrets.PGUSER }}
+          PGPASSWORD: ${{ secrets.PGPASSWORD }}
+          PGHOST: ${{ secrets.PGHOST }}
+          PGPORT: ${{ secrets.PGPORT }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          GROQ_MODEL: ${{ secrets.GROQ_MODEL }}
+          POLLINATIONS_API_KEY: ${{ secrets.POLLINATIONS_API_KEY }}
+          POLLINATIONS_BASE_URL: ${{ secrets.POLLINATIONS_BASE_URL }}
+          POLLINATIONS_DEFAULT_MODEL: ${{ secrets.POLLINATIONS_DEFAULT_MODEL }}
+          GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+          GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+          GOOGLE_REDIRECT_URI: ${{ secrets.GOOGLE_REDIRECT_URI }}
+          GOOGLE_OAUTH_SCOPES: ${{ secrets.GOOGLE_OAUTH_SCOPES }}
+          PUBLIC_BASE_URL: ${{ secrets.PUBLIC_BASE_URL }}
+          FRONTEND_URL: ${{ secrets.FRONTEND_URL }}
+        with:
+          host: ${{ secrets.SERVER_HOST }}
+          username: ${{ secrets.SERVER_USER }}
+          key: ${{ secrets.SERVER_SSH_KEY }}
+          port: ${{ secrets.SERVER_PORT }}
+          envs: GHCR_USER,GHCR_TOKEN,IMAGE_TAG,CONTAINER_NAME,SERVER_APP_DIR,APP_PORT,PGDATABASE,PGUSER,PGPASSWORD,PGHOST,PGPORT,GROQ_API_KEY,GROQ_MODEL,POLLINATIONS_API_KEY,POLLINATIONS_BASE_URL,POLLINATIONS_DEFAULT_MODEL,GOOGLE_CLIENT_ID,GOOGLE_CLIENT_SECRET,GOOGLE_REDIRECT_URI,GOOGLE_OAUTH_SCOPES,PUBLIC_BASE_URL,FRONTEND_URL
+          script: |
+            set -euo pipefail
+
+            APP_DIR="${SERVER_APP_DIR:-/opt/poster-studio}"
+            PORT="${APP_PORT:-5006}"
+            mkdir -p "$APP_DIR" "$APP_DIR/output_posters" "$APP_DIR/generated-images" "$APP_DIR/db"
+
+            # Isolated temporary Docker auth config (never modifies ~/.docker/config.json)
+            DOCKER_TMP_CONFIG=$(mktemp -d)
+            trap 'rm -rf "$DOCKER_TMP_CONFIG"' EXIT
+
+            echo "$GHCR_TOKEN" | DOCKER_CONFIG="$DOCKER_TMP_CONFIG" docker login ghcr.io -u "$GHCR_USER" --password-stdin
+            DOCKER_CONFIG="$DOCKER_TMP_CONFIG" docker pull "$IMAGE_TAG"
+            DOCKER_CONFIG="$DOCKER_TMP_CONFIG" docker logout ghcr.io || true
+            rm -rf "$DOCKER_TMP_CONFIG"
+
+            # Generate runtime .env from GitHub Secrets (zero source code on VPS)
+            cat > "$APP_DIR/.env" <<EOF
+            PORT=${PORT}
+            PGDATABASE=${PGDATABASE:-ai_img}
+            PGUSER=${PGUSER:-postgres}
+            PGPASSWORD=${PGPASSWORD:-}
+            PGHOST=${PGHOST:-localhost}
+            PGPORT=${PGPORT:-5432}
+            GROQ_API_KEY=${GROQ_API_KEY:-}
+            GROQ_MODEL=${GROQ_MODEL:-qwen/qwen3.8-27b}
+            POLLINATIONS_API_KEY=${POLLINATIONS_API_KEY:-}
+            POLLINATIONS_BASE_URL=${POLLINATIONS_BASE_URL:-https://gen.pollinations.ai}
+            POLLINATIONS_DEFAULT_MODEL=${POLLINATIONS_DEFAULT_MODEL:-black-forest-labs/flux.1-schnell}
+            GOOGLE_CLIENT_ID=${GOOGLE_CLIENT_ID:-}
+            GOOGLE_CLIENT_SECRET=${GOOGLE_CLIENT_SECRET:-}
+            GOOGLE_REDIRECT_URI=${GOOGLE_REDIRECT_URI:-}
+            GOOGLE_OAUTH_SCOPES=${GOOGLE_OAUTH_SCOPES:-https://www.googleapis.com/auth/business.manage openid email}
+            PUBLIC_BASE_URL=${PUBLIC_BASE_URL:-}
+            FRONTEND_URL=${FRONTEND_URL:-}
+            EOF
+            chmod 600 "$APP_DIR/.env"
+
+            # Stop and remove old container ONLY after login + pull succeeded
+            docker stop "$CONTAINER_NAME" || true
+            docker rm "$CONTAINER_NAME" || true
+
+            docker network create poster-studio-net || true
+
+            if ! docker ps -a --format '{{.Names}}' | grep -qx 'poster-studio-db'; then
+              docker run -d \
+                --name poster-studio-db \
+                --restart unless-stopped \
+                --network poster-studio-net \
+                -e POSTGRES_USER="${PGUSER:-postgres}" \
+                -e POSTGRES_PASSWORD="${PGPASSWORD:-1234}" \
+                -e POSTGRES_DB="${PGDATABASE:-ai_img}" \
+                -v "$APP_DIR/pgdata:/var/lib/postgresql/data" \
+                postgres:16-alpine
+            else
+              docker start poster-studio-db || true
+            fi
+
+            docker run -d \
+              --name "$CONTAINER_NAME" \
+              --restart unless-stopped \
+              --network poster-studio-net \
+              -p "${PORT}:${PORT}" \
+              --env-file "$APP_DIR/.env" \
+              -v "$APP_DIR/output_posters:/app/output_posters" \
+              -v "$APP_DIR/generated-images:/app/assets/generated-images" \
+              -v "$APP_DIR/db:/app/backend/database" \
+              "$IMAGE_TAG"
+
+            docker image prune -f
