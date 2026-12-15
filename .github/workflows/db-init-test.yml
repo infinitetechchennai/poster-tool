@@ -213,6 +213,7 @@ jobs:
               dbname="test_legacy_db",
           )
           conn.autocommit = True
+          intent_id = str(uuid.uuid4())
           pc_id = str(uuid.uuid4())
           p_id = str(uuid.uuid4())
           with conn.cursor() as cur:
@@ -221,16 +222,36 @@ jobs:
               cur.execute("INSERT INTO clusters (cluster_name) VALUES ('AI & ML');")
               cur.execute(
                   """
-                  INSERT INTO keywords (keyword_id, keyword_text, cluster_name, primary_intent_estimated)
-                  VALUES ('KW-LEGACY-1', 'AI Consulting', 'AI & ML', 'Commercial investigation');
+                  INSERT INTO keywords (
+                      keyword_id, keyword_text, cluster_name, primary_intent_estimated,
+                      buying_stage, business_relevance_score, commercial_intent_score, priority
+                  )
+                  VALUES (
+                      'KW-LEGACY-1', 'AI Consulting', 'AI & ML', 'Commercial investigation',
+                      'Consideration', 5, 5, 'High'
+                  );
                   """
               )
               cur.execute(
                   """
-                  INSERT INTO poster_content (poster_content_id, keyword_id, template_id, headline)
-                  VALUES (%s, 'KW-LEGACY-1', 'services-fixed-1080', 'Legacy Headline');
+                  INSERT INTO generated_intents (intent_id, keyword_id, intent_phrase)
+                  VALUES (%s, 'KW-LEGACY-1', 'Enterprise AI Consulting Services');
                   """,
-                  (pc_id,),
+                  (intent_id,),
+              )
+              cur.execute(
+                  """
+                  INSERT INTO poster_content (
+                      poster_content_id, intent_id, keyword_id, template_id,
+                      header, title, description, bullet_points, call_to_action
+                  )
+                  VALUES (
+                      %s, %s, 'KW-LEGACY-1', 'services-fixed-1080',
+                      'AI SERVICES', 'Legacy Headline', 'Legacy Description',
+                      '["Point 1", "Point 2", "Point 3"]'::jsonb, 'Contact Us'
+                  );
+                  """,
+                  (pc_id, intent_id),
               )
               cur.execute(
                   """
