@@ -152,7 +152,7 @@ jobs:
               --env-file "$APP_DIR/.env" \
               -v "$APP_DIR/output_posters:/app/output_posters" \
               -v "$APP_DIR/generated-images:/app/assets/generated-images" \
-              -v "$APP_DIR/db:/app/backend/database" \
+              -v "$APP_DIR/db:/app/data" \
               "$IMAGE_TAG"
 
             docker image prune -f
