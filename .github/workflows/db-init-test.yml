@@ -1,0 +1,278 @@
+name: Database Initialization & Docker Build Test
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches:
+      - main
+
+jobs:
+  db-init-integration-test:
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: test_user
+          POSTGRES_PASSWORD: test_password
+          POSTGRES_DB: test_ai_img
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: "5432"
+      PGUSER: test_user
+      PGPASSWORD: test_password
+      PGDATABASE: test_ai_img
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install backend dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r backend/requirements.txt
+
+      - name: Test 1 & 2 - Fresh database initialization and idempotency
+        run: |
+          PYTHONPATH=. python -m backend.app.db.init_db
+          PYTHONPATH=. python -m backend.app.db.init_db
+
+      - name: Test 3 - Manually initialized v2 schema without alembic_version
+        run: |
+          PYTHONPATH=. python - <<'EOF'
+          import os, subprocess, sys
+          import psycopg2
+
+          admin = psycopg2.connect(
+              host=os.environ["PGHOST"], port=os.environ["PGPORT"],
+              user=os.environ["PGUSER"], password=os.environ["PGPASSWORD"],
+              dbname="postgres",
+          )
+          admin.autocommit = True
+          with admin.cursor() as cur:
+              cur.execute("DROP DATABASE IF EXISTS test_manual_v2;")
+              cur.execute("CREATE DATABASE test_manual_v2;")
+          admin.close()
+
+          env = {**os.environ, "PGDATABASE": "test_manual_v2", "PYTHONPATH": "."}
+          conn = psycopg2.connect(
+              host=env["PGHOST"], port=env["PGPORT"],
+              user=env["PGUSER"], password=env["PGPASSWORD"],
+              dbname="test_manual_v2",
+          )
+          conn.autocommit = True
+          with conn.cursor() as cur:
+              with open("backend/database/schema.sql", "r", encoding="utf-8") as f:
+                  cur.execute(f.read())
+              with open("backend/database/migrations/002_multi_platform_publishing.sql", "r", encoding="utf-8") as f:
+                  cur.execute(f.read())
+              cur.execute("""
+                  CREATE TABLE bulk_generation_batches (
+                      batch_id UUID PRIMARY KEY,
+                      source_filename VARCHAR(255) NOT NULL,
+                      sheet_name VARCHAR(128),
+                      total_rows INTEGER NOT NULL DEFAULT 0,
+                      completed_rows INTEGER NOT NULL DEFAULT 0,
+                      failed_rows INTEGER NOT NULL DEFAULT 0,
+                      status VARCHAR(32) NOT NULL DEFAULT 'pending',
+                      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                      completed_at TIMESTAMPTZ
+                  );
+                  CREATE TABLE generated_contents (
+                      content_id UUID PRIMARY KEY,
+                      source_mode VARCHAR(32) NOT NULL DEFAULT 'single',
+                      batch_id UUID REFERENCES bulk_generation_batches(batch_id) ON DELETE SET NULL,
+                      keyword_id VARCHAR(64),
+                      topic TEXT NOT NULL,
+                      category VARCHAR(64) NOT NULL,
+                      template_id VARCHAR(128) NOT NULL,
+                      platform VARCHAR(64),
+                      format_id VARCHAR(64) NOT NULL DEFAULT 'instagram-square',
+                      review_status VARCHAR(32) NOT NULL DEFAULT 'draft',
+                      current_version_number INTEGER NOT NULL DEFAULT 1,
+                      is_archived BOOLEAN NOT NULL DEFAULT FALSE,
+                      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                  );
+                  CREATE TABLE content_versions (
+                      version_id UUID PRIMARY KEY,
+                      content_id UUID NOT NULL REFERENCES generated_contents(content_id) ON DELETE RESTRICT,
+                      version_number INTEGER NOT NULL,
+                      origin VARCHAR(32) NOT NULL DEFAULT 'ai_generated',
+                      restored_from_version_id UUID REFERENCES content_versions(version_id) ON DELETE RESTRICT,
+                      model_used VARCHAR(128),
+                      headline TEXT NOT NULL,
+                      subheadline TEXT,
+                      description TEXT,
+                      bullet_points JSONB NOT NULL DEFAULT '[]'::jsonb,
+                      cta TEXT,
+                      secondary_message TEXT,
+                      linkedin_caption TEXT,
+                      hashtags JSONB NOT NULL DEFAULT '[]'::jsonb,
+                      raw_payload JSONB NOT NULL DEFAULT '{}'::jsonb,
+                      change_summary TEXT,
+                      created_by VARCHAR(128),
+                      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                  );
+                  CREATE TABLE content_reviews (
+                      review_id UUID PRIMARY KEY,
+                      content_id UUID NOT NULL REFERENCES generated_contents(content_id) ON DELETE RESTRICT,
+                      version_id UUID NOT NULL REFERENCES content_versions(version_id) ON DELETE RESTRICT,
+                      from_status VARCHAR(32),
+                      to_status VARCHAR(32) NOT NULL,
+                      reviewer_name VARCHAR(128),
+                      feedback TEXT,
+                      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                  );
+                  ALTER TABLE posters ADD COLUMN content_id UUID REFERENCES generated_contents(content_id) ON DELETE RESTRICT;
+                  ALTER TABLE posters ADD COLUMN version_id UUID REFERENCES content_versions(version_id) ON DELETE SET NULL;
+                  ALTER TABLE posters ALTER COLUMN poster_content_id DROP NOT NULL;
+              """)
+          conn.close()
+
+          subprocess.run([sys.executable, "-m", "backend.app.db.init_db"], env=env, check=True)
+          print("Test 3 PASSED: manual v2 database reconciled and stamped.")
+          EOF
+
+      - name: Test 4 - Incomplete schema fails safely
+        run: |
+          PYTHONPATH=. python - <<'EOF'
+          import os, subprocess, sys
+          import psycopg2
+
+          admin = psycopg2.connect(
+              host=os.environ["PGHOST"], port=os.environ["PGPORT"],
+              user=os.environ["PGUSER"], password=os.environ["PGPASSWORD"],
+              dbname="postgres",
+          )
+          admin.autocommit = True
+          with admin.cursor() as cur:
+              cur.execute("DROP DATABASE IF EXISTS test_partial_v2;")
+              cur.execute("CREATE DATABASE test_partial_v2;")
+          admin.close()
+
+          env = {**os.environ, "PGDATABASE": "test_partial_v2", "PYTHONPATH": "."}
+          conn = psycopg2.connect(
+              host=env["PGHOST"], port=env["PGPORT"],
+              user=env["PGUSER"], password=env["PGPASSWORD"],
+              dbname="test_partial_v2",
+          )
+          conn.autocommit = True
+          with conn.cursor() as cur:
+              with open("backend/database/schema.sql", "r", encoding="utf-8") as f:
+                  cur.execute(f.read())
+              cur.execute("CREATE TABLE generated_contents (content_id UUID PRIMARY KEY);")
+          conn.close()
+
+          res = subprocess.run(
+              [sys.executable, "-m", "backend.app.db.init_db"],
+              env=env,
+              capture_output=True,
+              text=True,
+          )
+          assert res.returncode != 0, "Expected non-zero exit for incomplete v2 schema"
+          assert "Incomplete or inconsistent v2 database schema" in (res.stdout + res.stderr), res.stderr
+          print("Test 4 PASSED: incomplete schema rejected safely.")
+          EOF
+
+      - name: Test 5 - Legacy database preserves existing records
+        run: |
+          PYTHONPATH=. python - <<'EOF'
+          import os, subprocess, sys, uuid
+          import psycopg2
+
+          admin = psycopg2.connect(
+              host=os.environ["PGHOST"], port=os.environ["PGPORT"],
+              user=os.environ["PGUSER"], password=os.environ["PGPASSWORD"],
+              dbname="postgres",
+          )
+          admin.autocommit = True
+          with admin.cursor() as cur:
+              cur.execute("DROP DATABASE IF EXISTS test_legacy_db;")
+              cur.execute("CREATE DATABASE test_legacy_db;")
+          admin.close()
+
+          env = {**os.environ, "PGDATABASE": "test_legacy_db", "PYTHONPATH": "."}
+          conn = psycopg2.connect(
+              host=env["PGHOST"], port=env["PGPORT"],
+              user=env["PGUSER"], password=env["PGPASSWORD"],
+              dbname="test_legacy_db",
+          )
+          conn.autocommit = True
+          pc_id = str(uuid.uuid4())
+          p_id = str(uuid.uuid4())
+          with conn.cursor() as cur:
+              with open("backend/database/schema.sql", "r", encoding="utf-8") as f:
+                  cur.execute(f.read())
+              cur.execute("INSERT INTO clusters (cluster_name) VALUES ('AI & ML');")
+              cur.execute(
+                  """
+                  INSERT INTO keywords (keyword_id, keyword_text, cluster_name, primary_intent_estimated)
+                  VALUES ('KW-LEGACY-1', 'AI Consulting', 'AI & ML', 'Commercial investigation');
+                  """
+              )
+              cur.execute(
+                  """
+                  INSERT INTO poster_content (poster_content_id, keyword_id, template_id, headline)
+                  VALUES (%s, 'KW-LEGACY-1', 'services-fixed-1080', 'Legacy Headline');
+                  """,
+                  (pc_id,),
+              )
+              cur.execute(
+                  """
+                  INSERT INTO posters (poster_id, poster_content_id, output_path)
+                  VALUES (%s, %s, '/output_posters/legacy.png');
+                  """,
+                  (p_id, pc_id),
+              )
+          conn.close()
+
+          subprocess.run([sys.executable, "-m", "backend.app.db.init_db"], env=env, check=True)
+
+          check = psycopg2.connect(
+              host=env["PGHOST"], port=env["PGPORT"],
+              user=env["PGUSER"], password=env["PGPASSWORD"],
+              dbname="test_legacy_db",
+          )
+          with check.cursor() as cur:
+              cur.execute("SELECT COUNT(*) FROM v_commercial_keywords WHERE keyword_id = 'KW-LEGACY-1';")
+              assert cur.fetchone()[0] == 1
+              cur.execute("SELECT output_path, content_id FROM posters WHERE poster_id = %s;", (p_id,))
+              row = cur.fetchone()
+              assert row == ("/output_posters/legacy.png", None), row
+          check.close()
+          print("Test 5 PASSED: legacy records preserved and v2 migration applied.")
+          EOF
+
+  docker-build-check:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build Docker image (no push)
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: ./Dockerfile
+          push: false
+          load: false
+

@@ -108,7 +108,7 @@ jobs:
             PGDATABASE=${PGDATABASE:-ai_img}
             PGUSER=${PGUSER:-postgres}
             PGPASSWORD=${PGPASSWORD:-}
-            PGHOST=${PGHOST:-localhost}
+            PGHOST=${PGHOST:-poster-studio-db}
             PGPORT=${PGPORT:-5432}
             GROQ_API_KEY=${GROQ_API_KEY:-}
             GROQ_MODEL=${GROQ_MODEL:-qwen/qwen3.8-27b}

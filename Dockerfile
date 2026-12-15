@@ -49,4 +49,4 @@ RUN mkdir -p /app/data /app/output_posters /app/assets/generated-images /app/bac
 
 EXPOSE 5006
 
-CMD ["sh", "-c", "uvicorn app:app --host 0.0.0.0 --port ${PORT:-5006}"]
+CMD ["sh", "-c", "python -m backend.app.db.init_db && exec uvicorn app:app --host 0.0.0.0 --port ${PORT:-5006}"]
