@@ -26,7 +26,6 @@ export const DEFAULT_SETTINGS = {
   ollamaEnabled: false,
   ollamaUrl: 'http://localhost:11434',
   ollamaModel: 'llama3',
-  pollinationsApiKey: '',
   pollinationsModel: 'flux'
 };
 

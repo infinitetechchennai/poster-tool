@@ -1,7 +1,13 @@
 import re
 import json
+import time
+import random
+import logging
+import threading
 import requests
 from typing import Dict, Any, Optional, List
+
+groq_logger = logging.getLogger("postcraft.groq")
 from backend.app.config.settings import settings
 from backend.app.schemas.groq import (
     DualOutputContract,
@@ -535,6 +541,68 @@ class BackendGroqService:
             "openai/gpt-oss-120b",
             "openai/gpt-oss-20b"
         ]
+        self._cooldown_lock = threading.Lock()
+        self._model_cooldown_until: Dict[str, float] = {}
+
+    def reset_cooldowns(self) -> None:
+        """Clear all in-memory model cooldowns (used in tests)."""
+        with self._cooldown_lock:
+            self._model_cooldown_until.clear()
+
+    def _get_cooldown_remaining(self, model: str) -> float:
+        """Return remaining cooldown seconds for model, or 0.0 if eligible."""
+        now = time.monotonic()
+        with self._cooldown_lock:
+            until = self._model_cooldown_until.get(model)
+            if until is None:
+                return 0.0
+            if now >= until:
+                self._model_cooldown_until.pop(model, None)
+                return 0.0
+            return round(until - now, 3)
+
+    def _record_model_cooldown(self, model: str, wait_seconds: float) -> float:
+        """Record thread-safe per-model cooldown expiration with small jitter."""
+        bounded = max(2.0, min(float(wait_seconds), 60.0))
+        jitter = random.uniform(0.15, 0.85)
+        total_cooldown = round(bounded + jitter, 3)
+        until = time.monotonic() + total_cooldown
+        with self._cooldown_lock:
+            prev = self._model_cooldown_until.get(model, 0.0)
+            if until > prev:
+                self._model_cooldown_until[model] = until
+        return total_cooldown
+
+    @staticmethod
+    def _parse_retry_after(resp: Any) -> float:
+        """Extract Retry-After header or provider message retry delay, bounded safely."""
+        headers = getattr(resp, "headers", None) or {}
+        retry_hdr = headers.get("Retry-After") or headers.get("retry-after")
+        if retry_hdr is not None:
+            try:
+                return max(2.0, min(float(str(retry_hdr).strip()), 60.0))
+            except (TypeError, ValueError):
+                pass
+        try:
+            err_data = resp.json()
+            msg = err_data.get("error", {}).get("message", "")
+            match = re.search(r"try again in (\d+(?:\.\d+)?)s", msg, re.IGNORECASE)
+            if match:
+                return max(2.0, min(float(match.group(1)) + 1.0, 60.0))
+        except Exception:
+            pass
+        return 8.0
+
+    @staticmethod
+    def _log_attempt(log_ctx: Optional[Dict[str, Any]], **fields: Any) -> None:
+        """Emit structured observability log without secrets or auth headers."""
+        payload: Dict[str, Any] = {}
+        if isinstance(log_ctx, dict):
+            for k in ("batch_id", "keyword_id", "attempt_number"):
+                if log_ctx.get(k) is not None:
+                    payload[k] = log_ctx[k]
+        payload.update(fields)
+        groq_logger.info("groq_attempt %s", json.dumps(payload, default=str))
 
     def build_system_prompt(self, category: str, selection_mode: str = "auto", manual_template_id: Optional[str] = None) -> str:
         cat_key = (category or "knowledge").lower()
@@ -1199,8 +1267,19 @@ Return pure raw JSON only. Do not wrap in Markdown code blocks (no ```json)."""
             constraints_list.append(f'- User-Supplied Skills/Stack: [{skills}]')
         kw_ctx = user_constraints.get("keyword_context")
         if isinstance(kw_ctx, dict) and (kw_ctx.get("original_keyword") or kw_ctx.get("normalized_keyword")):
+            target_platform = (kw_ctx.get("platform") or "LinkedIn").strip()
+            plat_low = target_platform.lower()
+            if "instagram" in plat_low:
+                platform_guidance = "Adapt linkedin_caption for Instagram: engaging conversational hook, visual storytelling, clear call-to-action, and 5-7 discovery hashtags."
+            elif "facebook" in plat_low:
+                platform_guidance = "Adapt linkedin_caption for Facebook: friendly conversational promotional copy inviting comments/inquiries, and 2-4 relevant hashtags."
+            elif plat_low in ("x", "x (twitter)", "twitter") or "twitter" in plat_low:
+                platform_guidance = "Adapt linkedin_caption for X (Twitter): concise punchy copy under 230 characters (excluding hashtags) plus 2-3 high-signal hashtags."
+            else:
+                platform_guidance = "Adapt linkedin_caption for LinkedIn: authoritative B2B thought-leadership/value hook, clear business outcome body, and 3-5 relevant industry hashtags."
             constraints_list.append(
                 f'- Excel Keyword Context:\n'
+                f'  * Target Social Platform: "{target_platform}" — {platform_guidance}\n'
                 f'  * Original Keyword (SEO search phrase — preserve in caption naturally, NEVER copy or rearrange as headline): "{kw_ctx.get("original_keyword", "")}"\n'
                 f'  * Normalized Keyword (precise subject): "{kw_ctx.get("normalized_keyword", "")}"\n'
                 f'  * Keyword Cluster (industry/service context): "{kw_ctx.get("keyword_cluster", "")}"\n'
@@ -1961,7 +2040,8 @@ Return pure JSON only conforming to the Dual-Output contract."""
         user_constraints: Optional[Dict[str, Any]] = None,
         timeout: int = 25,
         selection_mode: str = "auto",
-        manual_template_id: Optional[str] = None
+        manual_template_id: Optional[str] = None,
+        log_context: Optional[Dict[str, Any]] = None,
     ) -> GroqGenerateResponse:
         """Server-side Groq generation with LLM-driven classification & template selection (or manual override)."""
         model = self.default_model or "qwen/qwen3.8-27b"
@@ -2016,20 +2096,59 @@ Return pure JSON only conforming to the Dual-Output contract."""
         active_cat = analysis["detected_category"]
         system_prompt = self.build_system_prompt(active_cat, selection_mode=selection_mode, manual_template_id=manual_template_id)
 
-        import time
+        start_ts = time.monotonic()
         validation_feedback: Optional[str] = None
         last_err: Optional[str] = None
+        last_val_err: Optional[str] = None
 
-        # Multi-model fallback cascade to guarantee uninterrupted service during rate limits
+        # Multi-model fallback cascade preserving configured order
         candidate_models: List[str] = []
         raw_candidates = [self.default_model, "qwen/qwen3.8-27b", "openai/gpt-oss-120b", "openai/gpt-oss-20b"]
         for cm in raw_candidates:
             if cm and cm not in candidate_models:
                 candidate_models.append(cm)
 
-        for model_idx, active_model in enumerate(candidate_models):
-            is_last_model = (model_idx == len(candidate_models) - 1)
-            validation_feedback = None
+        eligible_models: List[str] = []
+        for cm in candidate_models:
+            rem = self._get_cooldown_remaining(cm)
+            if rem > 0:
+                self._log_attempt(
+                    log_context,
+                    model=cm,
+                    stage="cooldown_skip",
+                    http_status=None,
+                    retry_decision="skip_cooldown",
+                    cooldown_duration=rem,
+                    validation_result="skipped",
+                    fallback_decision="next_model",
+                    duration_ms=int((time.monotonic() - start_ts) * 1000),
+                    final_status="skipped",
+                )
+            else:
+                eligible_models.append(cm)
+
+        if not eligible_models:
+            last_err = "All configured Groq models are currently in rate-limit cooldown. Retry shortly."
+            self._log_attempt(
+                log_context,
+                model=candidate_models[0] if candidate_models else model,
+                stage="cooldown_exhausted",
+                http_status=429,
+                retry_decision="abort_all_in_cooldown",
+                cooldown_duration=0.0,
+                validation_result="not_run",
+                fallback_decision="none_available",
+                duration_ms=int((time.monotonic() - start_ts) * 1000),
+                final_status="failed",
+            )
+            return GroqGenerateResponse(
+                success=False,
+                model_used=candidate_models[0] if candidate_models else model,
+                error=f"Groq API generation failed: {last_err}",
+            )
+
+        for model_idx, active_model in enumerate(eligible_models):
+            is_last_model = (model_idx == len(eligible_models) - 1)
 
             # Up to 2 logical attempts per model (initial + 1 controlled regeneration)
             for gen_attempt in range(1, 3):
@@ -2045,6 +2164,8 @@ Return pure JSON only conforming to the Dual-Output contract."""
 
                 parsed: Optional[Dict[str, Any]] = None
                 rate_limited = False
+                transport_failed = False
+                permanent_error = False
 
                 max_retries = 3 if is_last_model else 1
                 for transport_try in range(1, max_retries + 1):
@@ -2071,25 +2192,79 @@ Return pure JSON only conforming to the Dual-Output contract."""
                         if resp.status_code == 429:
                             last_err = f"Model {active_model} rate limited (HTTP 429)"
                             rate_limited = True
-                            if not is_last_model:
-                                # Cascade immediately to next model instead of stalling user
+                            transport_failed = True
+                            retry_wait = self._parse_retry_after(resp)
+                            recorded_cd = self._record_model_cooldown(active_model, retry_wait)
+                            will_retry = is_last_model and transport_try < max_retries
+                            self._log_attempt(
+                                log_context,
+                                model=active_model,
+                                stage=f"transport_gen_{gen_attempt}_try_{transport_try}",
+                                http_status=429,
+                                retry_decision="retry_wait" if will_retry else ("cascade_next_model" if not is_last_model else "exhausted_429"),
+                                cooldown_duration=recorded_cd,
+                                validation_result="not_run",
+                                fallback_decision="next_model" if not will_retry and not is_last_model else "none",
+                                duration_ms=int((time.monotonic() - start_ts) * 1000),
+                                final_status="retrying" if will_retry else "rate_limited",
+                            )
+                            if not will_retry:
                                 break
-
-                            retry_wait = 6.0
-                            try:
-                                err_data = resp.json()
-                                msg = err_data.get("error", {}).get("message", "")
-                                match = re.search(r"try again in (\d+(?:\.\d+)?)s", msg)
-                                if match:
-                                    retry_wait = max(float(match.group(1)) + 1.0, 4.0)
-                            except Exception:
-                                pass
-                            time.sleep(retry_wait)
+                            time.sleep(min(retry_wait, 10.0))
                             continue
+
+                        if resp.status_code in (401, 403):
+                            last_err = f"Groq authentication/permission error (HTTP {resp.status_code})"
+                            permanent_error = True
+                            transport_failed = True
+                            self._log_attempt(
+                                log_context,
+                                model=active_model,
+                                stage=f"transport_gen_{gen_attempt}_try_{transport_try}",
+                                http_status=resp.status_code,
+                                retry_decision="abort_permanent_auth_error",
+                                cooldown_duration=0.0,
+                                validation_result="not_run",
+                                fallback_decision="abort",
+                                duration_ms=int((time.monotonic() - start_ts) * 1000),
+                                final_status="failed",
+                            )
+                            break
+
+                        if resp.status_code == 400:
+                            last_err = f"Model {active_model} rejected malformed request (HTTP 400)"
+                            transport_failed = True
+                            self._log_attempt(
+                                log_context,
+                                model=active_model,
+                                stage=f"transport_gen_{gen_attempt}_try_{transport_try}",
+                                http_status=400,
+                                retry_decision="no_retry_400",
+                                cooldown_duration=0.0,
+                                validation_result="not_run",
+                                fallback_decision="next_model" if not is_last_model else "abort",
+                                duration_ms=int((time.monotonic() - start_ts) * 1000),
+                                final_status="failed",
+                            )
+                            break
 
                         if resp.status_code != 200:
                             last_err = f"Model {active_model} returned HTTP {resp.status_code}"
-                            if not is_last_model:
+                            transport_failed = True
+                            will_retry = is_last_model and transport_try < max_retries
+                            self._log_attempt(
+                                log_context,
+                                model=active_model,
+                                stage=f"transport_gen_{gen_attempt}_try_{transport_try}",
+                                http_status=resp.status_code,
+                                retry_decision="retry_transient" if will_retry else "cascade_next_model",
+                                cooldown_duration=0.0,
+                                validation_result="not_run",
+                                fallback_decision="next_model" if not will_retry and not is_last_model else "none",
+                                duration_ms=int((time.monotonic() - start_ts) * 1000),
+                                final_status="retrying" if will_retry else "transport_error",
+                            )
+                            if not will_retry:
                                 break
                             time.sleep(1.5)
                             continue
@@ -2105,13 +2280,34 @@ Return pure JSON only conforming to the Dual-Output contract."""
 
                     except Exception as e:
                         last_err = f"Groq request error for {active_model}: {str(e)}"
-                        if not is_last_model:
+                        transport_failed = True
+                        will_retry = is_last_model and transport_try < max_retries
+                        self._log_attempt(
+                            log_context,
+                            model=active_model,
+                            stage=f"transport_gen_{gen_attempt}_try_{transport_try}",
+                            http_status=None,
+                            retry_decision="retry_exception" if will_retry else "cascade_next_model",
+                            cooldown_duration=0.0,
+                            validation_result="not_run",
+                            fallback_decision="next_model" if not will_retry and not is_last_model else "none",
+                            duration_ms=int((time.monotonic() - start_ts) * 1000),
+                            final_status="retrying" if will_retry else "transport_error",
+                        )
+                        if not will_retry:
                             break
                         time.sleep(2.0)
                         continue
 
-                # If this model was rate-limited and we have fallback models, cascade immediately
-                if rate_limited and not is_last_model:
+                if permanent_error:
+                    return GroqGenerateResponse(
+                        success=False,
+                        model_used=active_model,
+                        error=f"Groq API generation failed: {last_err}",
+                    )
+
+                # Never trigger controlled regeneration after HTTP 429 or transport exhaustion
+                if rate_limited or transport_failed:
                     break
 
                 if not parsed:
@@ -2130,6 +2326,18 @@ Return pure JSON only conforming to the Dual-Output contract."""
 
                 if not val_errors:
                     legacy_data = self.format_legacy_post(dual, brand, topic, user_constraints)
+                    self._log_attempt(
+                        log_context,
+                        model=active_model,
+                        stage=f"validation_gen_{gen_attempt}",
+                        http_status=200,
+                        retry_decision="none",
+                        cooldown_duration=0.0,
+                        validation_result="passed",
+                        fallback_decision="completed",
+                        duration_ms=int((time.monotonic() - start_ts) * 1000),
+                        final_status="success",
+                    )
                     return GroqGenerateResponse(
                         success=True,
                         model_used=active_model,
@@ -2138,19 +2346,35 @@ Return pure JSON only conforming to the Dual-Output contract."""
                     )
 
                 last_err = "; ".join(val_errors)
-                if gen_attempt == 1:
-                    validation_feedback = "\n".join(f"- {err}" for err in val_errors)
-                    continue
-
-                return GroqGenerateResponse(
-                    success=False,
-                    model_used=active_model,
-                    error=f"Groq output validation failed after controlled regeneration: {last_err}"
+                last_val_err = f"Groq output validation failed after controlled regeneration: {last_err}"
+                validation_feedback = "\n".join(f"- {err}" for err in val_errors)
+                self._log_attempt(
+                    log_context,
+                    model=active_model,
+                    stage=f"validation_gen_{gen_attempt}",
+                    http_status=200,
+                    retry_decision="controlled_regeneration" if gen_attempt == 1 else "none",
+                    cooldown_duration=0.0,
+                    validation_result=f"failed: {last_err[:120]}",
+                    fallback_decision="same_model_regen" if gen_attempt == 1 else ("next_model" if not is_last_model else "all_models_exhausted"),
+                    duration_ms=int((time.monotonic() - start_ts) * 1000),
+                    final_status="retrying" if gen_attempt == 1 else "validation_failed",
                 )
+                if gen_attempt == 1:
+                    continue
+                # Controlled regeneration failed on this model; cascade to next eligible model
+                break
+
+        if last_val_err and (not last_err or last_err in last_val_err):
+            return GroqGenerateResponse(
+                success=False,
+                model_used=eligible_models[-1],
+                error=last_val_err,
+            )
 
         return GroqGenerateResponse(
             success=False,
-            model_used=candidate_models[0] if candidate_models else "qwen/qwen3.8-27b",
+            model_used=eligible_models[-1] if eligible_models else (candidate_models[0] if candidate_models else "qwen/qwen3.8-27b"),
             error=f"Groq API generation failed: {last_err}"
         )
 

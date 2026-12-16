@@ -39,12 +39,12 @@ const INITIAL_PLATFORMS = [
     bgLight: 'bg-blue-50/70',
     borderLight: 'border-blue-200',
     iconLetter: 'in',
-    connected: true,
-    handle: '@infinitetech-ai',
-    accountName: 'Infinitetech AI Solutions',
+    connected: false,
+    handle: '',
+    accountName: '',
     accountType: 'Company Page',
-    autoPostEnabled: true,
-    followers: '24.5K',
+    autoPostEnabled: false,
+    followers: '0',
     bestTime: '09:30 AM (Tue - Thu)',
     supportedFormats: 'Square 1:1, Landscape 1.91:1'
   },
@@ -73,12 +73,12 @@ const INITIAL_PLATFORMS = [
     bgLight: 'bg-pink-50/70',
     borderLight: 'border-pink-200',
     iconLetter: 'IG',
-    connected: true,
-    handle: '@infinitetech.ai',
-    accountName: 'Infinitetech AI Official',
+    connected: false,
+    handle: '',
+    accountName: '',
     accountType: 'Business Graph API',
-    autoPostEnabled: true,
-    followers: '18.2K',
+    autoPostEnabled: false,
+    followers: '0',
     bestTime: '06:00 PM (Mon - Fri)',
     supportedFormats: 'Portrait 4:5, Square 1:1'
   },
@@ -136,15 +136,42 @@ const INITIAL_PLATFORMS = [
 ];
 
 export default function AutoPosting({ brand, onShowToast }) {
-  // Accounts state persisted in localStorage
-  const [platforms, setPlatforms] = useState(() => {
-    try {
-      const saved = localStorage.getItem('postcraft_social_channels');
-      return saved ? JSON.parse(saved) : INITIAL_PLATFORMS;
-    } catch {
-      return INITIAL_PLATFORMS;
-    }
-  });
+  // Accounts state synced with real backend publishing status
+  const [platforms, setPlatforms] = useState(INITIAL_PLATFORMS);
+  const [backendPlatformsStatus, setBackendPlatformsStatus] = useState({});
+
+  useEffect(() => {
+    let active = true;
+    backendApi.getPublishingPlatformsStatus()
+      .then((res) => {
+        if (!active || !res?.platforms) return;
+        const map = {};
+        for (const [platKey, st] of Object.entries(res.platforms)) {
+          const key = platKey === 'x' ? 'twitter' : platKey;
+          map[key] = st;
+        }
+        setBackendPlatformsStatus(map);
+        setPlatforms((prev) =>
+          prev.map((item) => {
+            const st = map[item.id];
+            if (!st) return item;
+            return {
+              ...item,
+              connected: Boolean(st.connected),
+              configured: Boolean(st.oauth_configured),
+              autoPostEnabled: Boolean(st.connected),
+              reason: st.oauth_configured
+                ? (st.connected ? '' : 'OAuth authorization not completed yet.')
+                : `Missing backend credentials (${(st.required_env_vars || []).join(', ')}).`,
+              required_env_vars: st.required_env_vars || [],
+              required_scopes: st.required_scopes || [],
+            };
+          })
+        );
+      })
+      .catch(() => {});
+    return () => { active = false; };
+  }, []);
 
   // Schedule settings
   const [scheduleConfig, setScheduleConfig] = useState(() => {
@@ -179,8 +206,40 @@ export default function AutoPosting({ brand, onShowToast }) {
   });
   const [isAuthorizing, setIsAuthorizing] = useState(false);
 
-  // Active view tab in this page: 'channels' | 'schedule' | 'queue'
-  const [subTab, setSubTab] = useState('channels');
+  // Active view tab in this page: 'channels' | 'schedule' | 'queue' (persisted in ?tab= URL param)
+  const [subTab, setSubTab] = useState(() => {
+    const t = new URLSearchParams(window.location.search).get('tab');
+    return t === 'schedule' || t === 'queue' ? t : 'channels';
+  });
+
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    if (subTab === 'channels') url.searchParams.delete('tab');
+    else url.searchParams.set('tab', subTab);
+    window.history.replaceState({}, '', url.pathname + url.search);
+  }, [subTab]);
+
+  useEffect(() => {
+    const onPop = () => {
+      const t = new URLSearchParams(window.location.search).get('tab');
+      setSubTab(t === 'schedule' || t === 'queue' ? t : 'channels');
+    };
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, []);
+
+  // Hydrate scheduleConfig from PostgreSQL on mount
+  useEffect(() => {
+    let active = true;
+    backendApi.getWorkspaceSettingV2('autopost-schedule').then((res) => {
+      if (!active) return;
+      const dbCfg = res?.setting_value;
+      if (dbCfg && Object.keys(dbCfg).length > 0) {
+        setScheduleConfig((prev) => ({ ...prev, ...dbCfg }));
+      }
+    }).catch(() => {});
+    return () => { active = false; };
+  }, []);
   const [realQueuePosts, setRealQueuePosts] = useState([]);
   const [retryingKey, setRetryingKey] = useState(null);
 
@@ -208,21 +267,17 @@ export default function AutoPosting({ brand, onShowToast }) {
     }
   };
 
-  // Save changes to localStorage
-  useEffect(() => {
-    try {
-      localStorage.setItem('postcraft_social_channels', JSON.stringify(platforms));
-    } catch (e) {
-      console.error(e);
-    }
-  }, [platforms]);
-
+  // Persist scheduleConfig to PostgreSQL & localStorage fallback
   useEffect(() => {
     try {
       localStorage.setItem('postcraft_schedule_config', JSON.stringify(scheduleConfig));
     } catch (e) {
       console.error(e);
     }
+    const timer = setTimeout(() => {
+      backendApi.saveWorkspaceSettingV2('autopost-schedule', scheduleConfig).catch(() => {});
+    }, 350);
+    return () => clearTimeout(timer);
   }, [scheduleConfig]);
 
   // Connected accounts count
@@ -254,34 +309,18 @@ export default function AutoPosting({ brand, onShowToast }) {
     });
   };
 
-  // Confirm Connect
+  // Confirm Connect (honest backend OAuth/config check - never simulates fake success)
   const handleConfirmConnect = () => {
     if (!connectingPlatform) return;
-    setIsAuthorizing(true);
-
-    setTimeout(() => {
-      setPlatforms(prev => prev.map(p => {
-        if (p.id === connectingPlatform.id) {
-          return {
-            ...p,
-            connected: true,
-            autoPostEnabled: true,
-            handle: connectFormData.handle.startsWith('@') ? connectFormData.handle : `@${connectFormData.handle}`,
-            accountName: connectFormData.accountName || `${connectingPlatform.name} Page`,
-            accountType: connectFormData.accountType,
-            followers: '12.4K'
-          };
-        }
-        return p;
-      }));
-
-      setIsAuthorizing(false);
-      setConnectingPlatform(null);
-      onShowToast?.({
-        type: 'success',
-        message: `Successfully connected ${connectingPlatform.name} account!`
-      });
-    }, 1000);
+    const statusInfo = backendPlatformsStatus[connectingPlatform.id];
+    const reqEnvs = (statusInfo?.required_env_vars || connectingPlatform.required_env_vars || []).join(', ');
+    const reason = statusInfo?.reason || connectingPlatform.reason || `${connectingPlatform.name} OAuth credentials are not configured on the backend.`;
+    setIsAuthorizing(false);
+    setConnectingPlatform(null);
+    onShowToast?.({
+      type: 'error',
+      message: `${connectingPlatform.name} is not connected: ${reason}${reqEnvs ? ` Required env: ${reqEnvs}` : ''}`,
+    });
   };
 
   // Disconnect Account
@@ -505,12 +544,17 @@ export default function AutoPosting({ brand, onShowToast }) {
                     ) : (
                       <div className="mt-4 p-3 rounded-xl bg-slate-100/60 border border-slate-200/60 space-y-1.5 text-xs text-slate-500">
                         <div className="flex items-center gap-1.5 text-slate-700 font-semibold text-[11px]">
-                          <ShieldCheck className="w-3.5 h-3.5 text-blue-600" />
-                          <span>Direct API Publishing Ready</span>
+                          <ShieldCheck className="w-3.5 h-3.5 text-amber-600" />
+                          <span>OAuth / API Credentials Required</span>
                         </div>
-                        <p className="text-[11px] leading-relaxed">
-                          Enables automatic publishing of 1200x1200px branded graphics, AI copy, and hashtags.
+                        <p className="text-[11px] leading-relaxed text-slate-600">
+                          {platform.reason || `Connect ${platform.name} OAuth credentials on the backend to enable live publishing.`}
                         </p>
+                        {platform.required_env_vars?.length > 0 && (
+                          <p className="text-[10px] font-mono text-slate-500">
+                            Env: {platform.required_env_vars.join(', ')}
+                          </p>
+                        )}
                       </div>
                     )}
 

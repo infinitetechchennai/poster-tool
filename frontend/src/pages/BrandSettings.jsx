@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import BrandSettingsForm from '../components/BrandSettingsForm';
 import { storageService, DEFAULT_BRAND } from '../services/storageService';
+import { backendApi } from '../services/backendApi';
 
 export default function BrandSettings({ brand, setBrand, onShowToast }) {
   const [formData, setFormData] = useState({ ...brand });
@@ -9,29 +10,40 @@ export default function BrandSettings({ brand, setBrand, onShowToast }) {
     setFormData({ ...brand });
   }, [brand]);
 
+  const persistBrandToBackend = async (nextBrand) => {
+    storageService.saveBrandSettings(nextBrand);
+    try {
+      await backendApi.saveWorkspaceSettingV2('brand', nextBrand);
+      return true;
+    } catch (err) {
+      console.warn('Brand PostgreSQL save fallback:', err);
+      return false;
+    }
+  };
+
   const handleBrandChange = (updater) => {
     setFormData(prev => {
       const updated = typeof updater === 'function' ? updater(prev) : updater;
-      // Auto-save and live sync to App-level brand state immediately
-      storageService.saveBrandSettings(updated);
+      persistBrandToBackend(updated);
       setBrand(updated);
       return updated;
     });
   };
 
-  const handleSave = () => {
-    const ok = storageService.saveBrandSettings(formData);
-    if (ok) {
-      setBrand(formData);
-      onShowToast?.({ type: 'success', message: 'Brand identity and design presets saved!' });
-    } else {
-      onShowToast?.({ type: 'error', message: 'Failed to save brand settings.' });
-    }
+  const handleSave = async () => {
+    const dbOk = await persistBrandToBackend(formData);
+    setBrand(formData);
+    onShowToast?.({
+      type: 'success',
+      message: dbOk
+        ? 'Brand identity saved to PostgreSQL!'
+        : 'Brand identity saved locally (offline fallback).'
+    });
   };
 
-  const handleReset = () => {
+  const handleReset = async () => {
     if (window.confirm('Reset all brand settings to default?')) {
-      storageService.saveBrandSettings(DEFAULT_BRAND);
+      await persistBrandToBackend(DEFAULT_BRAND);
       setFormData(DEFAULT_BRAND);
       setBrand(DEFAULT_BRAND);
       onShowToast?.({ type: 'info', message: 'Brand presets reset to default.' });

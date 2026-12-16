@@ -64,6 +64,17 @@ export const DEFAULT_UNIVERSAL_CONTENT = {
   imageUrl: '/images_ai/AI_ML/pexels-pavel-danilyuk-8439099.jpg'
 };
 
+const CREATE_DRAFT_KEY = 'postcraft_create_draft';
+
+function readCreateDraft() {
+  try {
+    const raw = localStorage.getItem(CREATE_DRAFT_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
 const DEFAULT_HIRING_CONTENT = DEFAULT_UNIVERSAL_CONTENT;
 
 export default function CreatePost({
@@ -73,11 +84,15 @@ export default function CreatePost({
   onNavigateToBulk,
   initialPostToEdit = null
 }) {
-  const [topic, setTopic] = useState('AI Development Services');
+  const initialDraft = useRef(initialPostToEdit ? null : readCreateDraft()).current;
+
+  const [topic, setTopic] = useState(() => (
+    initialPostToEdit?.topic || initialDraft?.topic || 'AI Development Services'
+  ));
   const [mode, setMode] = useState('single');
-  const [selectedCategory, setSelectedCategory] = useState(() => {
-    return initialPostToEdit?.category || 'services';
-  });
+  const [selectedCategory, setSelectedCategory] = useState(() => (
+    initialPostToEdit?.category || initialDraft?.selectedCategory || 'services'
+  ));
   const [selectedKeywordObj, setSelectedKeywordObj] = useState(null);
   const [clarificationState, setClarificationState] = useState(null);
   const [clarificationInput, setClarificationInput] = useState('');
@@ -115,19 +130,158 @@ export default function CreatePost({
   const [isRegenerating, setIsRegenerating] = useState(false);
   const [variationIndex, setVariationIndex] = useState(0);
 
-  // Design state: strictly locked to Services — Fixed Master (1080 × 1080 px)
-  const [styleId, setStyleId] = useState('signature-orange-1080');
-  const [selectionMode, setSelectionMode] = useState('auto'); // 'auto' (LLM chooses) | 'manual' (user override)
-  const [formatId, setFormatId] = useState('instagram-square');
-  const [colorPaletteId, setColorPaletteId] = useState('brand');
+  // Design state
+  const [styleId, setStyleId] = useState(() => (
+    initialPostToEdit?.styleId || initialDraft?.styleId || 'signature-orange-1080'
+  ));
+  const [selectionMode, setSelectionMode] = useState(() => (
+    initialDraft?.selectionMode || 'auto'
+  )); // 'auto' (LLM chooses) | 'manual' (user override)
+  const [formatId, setFormatId] = useState(() => (
+    initialPostToEdit?.formatId || initialDraft?.formatId || 'instagram-square'
+  ));
+  const [colorPaletteId, setColorPaletteId] = useState(() => (
+    initialPostToEdit?.colorPaletteId || initialDraft?.colorPaletteId || 'brand'
+  ));
   const [bgPattern, setBgPattern] = useState(null);
   const [iconType, setIconType] = useState('auto');
-  const [isSaved, setIsSaved] = useState(false);
+  const [isSaved, setIsSaved] = useState(() => Boolean(initialDraft?.isSaved));
 
   // Active Post content state + strictly isolated per-template state store (keyed by templateId)
-  const [post, setPost] = useState(() => initialPostToEdit || DEFAULT_UNIVERSAL_CONTENT);
+  const [post, setPost] = useState(() => initialPostToEdit || initialDraft?.post || DEFAULT_UNIVERSAL_CONTENT);
   const canvasRef = useRef(null);
   const generationReqIdRef = useRef(0);
+  const autoPersistPosterRef = useRef(false);
+
+  // Sync draft state to localStorage (lightweight recovery)
+  useEffect(() => {
+    try {
+      const safePost = post ? { ...post } : null;
+      if (safePost?.dataUrl && String(safePost.dataUrl).startsWith('data:image/')) {
+        delete safePost.dataUrl;
+      }
+      localStorage.setItem(
+        CREATE_DRAFT_KEY,
+        JSON.stringify({
+          topic,
+          selectedCategory,
+          styleId,
+          selectionMode,
+          formatId,
+          colorPaletteId,
+          isSaved,
+          post: safePost,
+          updatedAt: new Date().toISOString(),
+        })
+      );
+    } catch {
+      // ignore quota errors
+    }
+  }, [topic, selectedCategory, styleId, selectionMode, formatId, colorPaletteId, isSaved, post]);
+
+  // Auto-persist generated single poster PNG to PostgreSQL v2 after Canvas renders
+  useEffect(() => {
+    if (!autoPersistPosterRef.current || !post?.contentId || !canvasRef.current) return;
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      if (cancelled || !canvasRef.current) return;
+      try {
+        const dataUrl = canvasRef.current.toDataURL('image/png', 0.85);
+        if (!dataUrl || !dataUrl.startsWith('data:image/png')) return;
+        autoPersistPosterRef.current = false;
+        const v2Poster = await backendApi.savePosterV2({
+          content_id: post.contentId,
+          version_id: post.currentVersionId || null,
+          render_engine: 'canvas_web',
+          output_format: 'png',
+          data_url: dataUrl,
+          dimensions_width: canvasRef.current.width || 1080,
+          dimensions_height: canvasRef.current.height || 1080,
+        });
+        if (!cancelled && v2Poster?.poster_id) {
+          setIsSaved(true);
+          setPost((prev) => prev ? ({
+            ...prev,
+            savedPosterId: v2Poster.poster_id,
+            output_path: v2Poster.output_path,
+          }) : prev);
+        }
+      } catch (err) {
+        console.warn('Auto-persist single poster skipped:', err);
+      }
+    }, 700);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [post?.contentId, post?.currentVersionId, styleId, formatId]);
+
+  // Reconcile draft with PostgreSQL canonical version on mount (never overwrite newer DB version with stale draft)
+  useEffect(() => {
+    if (initialPostToEdit) return;
+    let active = true;
+    (async () => {
+      try {
+        if (initialDraft?.post?.contentId) {
+          const detail = await backendApi.getContentDetailV2(initialDraft.post.contentId);
+          if (!active || !detail?.content_id) return;
+          const dbVerNum = detail.current_version_number || 1;
+          const localVerNum = initialDraft.post.currentVersionNumber || 1;
+          const latestVer = (detail.versions || []).find((v) => v.version_number === dbVerNum) || detail.versions?.[0];
+          if (latestVer && dbVerNum > localVerNum) {
+            setPost((prev) => ({
+              ...(prev || {}),
+              contentId: detail.content_id,
+              currentVersionNumber: dbVerNum,
+              currentVersionId: latestVer.version_id,
+              reviewStatus: detail.review_status || 'draft',
+              versions: detail.versions || [],
+              reviews: detail.reviews || [],
+              headline: latestVer.headline || prev?.headline,
+              subheadline: latestVer.subheadline || prev?.subheadline,
+              description: latestVer.description || prev?.description,
+              points: Array.isArray(latestVer.bullet_points) ? latestVer.bullet_points : prev?.points,
+              keyPoints: Array.isArray(latestVer.bullet_points) ? latestVer.bullet_points : prev?.keyPoints,
+              cta: latestVer.cta || prev?.cta,
+              caption: latestVer.linkedin_caption || prev?.caption,
+              hashtags: Array.isArray(latestVer.hashtags) ? latestVer.hashtags : prev?.hashtags,
+            }));
+          }
+        } else if (!initialDraft) {
+          const singlePosters = await backendApi.listPostersV2(null, 1, { source_mode: 'single' });
+          if (!active || !Array.isArray(singlePosters) || singlePosters.length === 0) return;
+          const sp = singlePosters[0];
+          setTopic(sp.original_keyword || sp.headline || 'AI Development Services');
+          setSelectedCategory(sp.category || 'services');
+          if (sp.template_id) setStyleId(sp.template_id);
+          if (sp.format_id) setFormatId(sp.format_id);
+          setIsSaved(true);
+          setPost((prev) => ({
+            ...(prev || {}),
+            contentId: sp.content_id,
+            currentVersionId: sp.version_id,
+            savedPosterId: sp.poster_id,
+            output_path: sp.output_path,
+            topic: sp.original_keyword || sp.headline,
+            category: sp.category || 'services',
+            styleId: sp.template_id || 'signature-orange-1080',
+            formatId: sp.format_id || 'instagram-square',
+            headline: sp.headline || '',
+            subheadline: sp.subheadline || '',
+            description: sp.description || '',
+            points: sp.points || [],
+            keyPoints: sp.points || [],
+            cta: sp.cta || '',
+            caption: sp.linkedin_caption || '',
+            hashtags: sp.hashtags || [],
+          }));
+        }
+      } catch {
+        // Offline/backend unavailable: keep local draft intact
+      }
+    })();
+    return () => { active = false; };
+  }, []);
 
   const buildInitialTemplateStates = (brandCfg = brand, editPost = initialPostToEdit) => {
     const defaultEmail = brandCfg?.hrEmail || 'hr@infinitetechai.com';
@@ -826,6 +980,7 @@ export default function CreatePost({
       setStyleId(activeStyle);
       setSelectedCategory(activeCategory);
       setTopic(inputTopic);
+      autoPersistPosterRef.current = Boolean(generated.contentId);
       setPost(generated);
     } catch (err) {
       console.error('Generation error:', err);

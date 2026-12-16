@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useRef } from 'react';
+import React, { useState, useMemo, useRef, useEffect } from 'react';
 import {
   FileSpreadsheet,
   Upload,
@@ -12,11 +12,16 @@ import {
   Filter,
   Archive,
   Eye,
-  X
+  X,
+  Send,
+  Edit3,
+  Copy,
+  Trash2
 } from 'lucide-react';
 import JSZip from 'jszip';
 import { groqService } from '../services/groqService';
 import { backendApi } from '../services/backendApi';
+import { renderAndPersistBatchItemPoster } from '../services/bulkBatchManager';
 import { renderPostToCanvas } from '../services/imageRenderer';
 import { selectTopicPhoto } from '../services/topicPhotoSelector';
 import { resolveServiceIllustrationUrl } from '../services/renderers/servicesFixedRenderer';
@@ -38,7 +43,13 @@ function escapeCsv(val) {
   return s;
 }
 
-export default function ExcelBulkWorkflow({ brand, onShowToast }) {
+export default function ExcelBulkWorkflow({
+  brand,
+  onShowToast,
+  activeBatch = null,
+  onBatchUpdated,
+  onRefreshSavedCount,
+}) {
   const [workbookMeta, setWorkbookMeta] = useState(null);
   const [allRows, setAllRows] = useState([]);
   const [selectedSheet, setSelectedSheet] = useState('Master Intent');
@@ -57,9 +68,93 @@ export default function ExcelBulkWorkflow({ brand, onShowToast }) {
   const activeBatchIdRef = useRef(null);
   const [previewItem, setPreviewItem] = useState(null);
   const [previewImgState, setPreviewImgState] = useState({ loading: false, error: '' });
+  const [selectedPublishIds, setSelectedPublishIds] = useState(new Set());
+  const [isPublishingBulk, setIsPublishingBulk] = useState(false);
+  const [editingReviewItem, setEditingReviewItem] = useState(null);
+  const [editSaving, setEditSaving] = useState(false);
 
   const stopRef = useRef(false);
   const fileRef = useRef(null);
+
+  // Sync persistent backend batch into local view whenever returning to /bulk or refreshing
+  useEffect(() => {
+    if (!activeBatch?.batch_id || !Array.isArray(activeBatch.items) || activeBatch.items.length === 0) {
+      return;
+    }
+    activeBatchIdRef.current = activeBatch.batch_id;
+    const restoredRows = activeBatch.items.map((it) => ({
+      row_number: it.row_number,
+      keyword_id: it.keyword_id,
+      original_keyword: it.original_keyword,
+      normalized_keyword: it.normalized_keyword,
+      keyword_cluster: it.keyword_cluster,
+      primary_intent: it.primary_intent,
+      secondary_intent: it.secondary_intent,
+      platform: it.platform,
+      platform_valid: true,
+      format_id: it.format_id,
+      target_width: it.target_width,
+      target_height: it.target_height,
+      size_valid: true,
+    }));
+
+    setWorkbookMeta((prev) => prev || {
+      file: null,
+      filename: activeBatch.source_filename,
+      sheets: [activeBatch.sheet_name || 'Master Intent'],
+      activeSheet: activeBatch.sheet_name || 'Master Intent',
+      totalRows: activeBatch.total_rows || restoredRows.length,
+      visibleRows: restoredRows.length,
+      hiddenRows: 0,
+      commercialCount: restoredRows.length,
+    });
+    setSelectedSheet(activeBatch.sheet_name || 'Master Intent');
+    setAllRows(restoredRows);
+    setFilterMode('all');
+    setRangeStart(1);
+    setRangeEnd(restoredRows.length);
+
+    const nextMap = {};
+    for (const it of activeBatch.items) {
+      const slug = slugifyKeyword(it.original_keyword || it.normalized_keyword || it.keyword_id);
+      nextMap[it.keyword_id] = {
+        item_id: it.item_id,
+        keyword_id: it.keyword_id,
+        content_id: it.content_id,
+        poster_id: it.poster_id,
+        original_keyword: it.original_keyword,
+        normalized_keyword: it.normalized_keyword,
+        keyword_cluster: it.keyword_cluster,
+        platform: it.platform,
+        format_id: it.format_id,
+        width: it.target_width,
+        height: it.target_height,
+        dimensions: `${it.target_width} × ${it.target_height}`,
+        status: it.status,
+        publishing_status: it.publishing_status || 'ready',
+        external_post_id: it.external_post_id,
+        external_post_url: it.external_post_url,
+        category: it.category || '',
+        template_id: it.template_id || '',
+        model_used: 'groq',
+        headline: it.headline || '',
+        subheadline: it.subheadline || '',
+        description: it.description || '',
+        bullet_points: it.bullet_points || [],
+        cta: it.cta || '',
+        caption: it.linkedin_caption || '',
+        hashtags: it.hashtags || [],
+        filename: `${it.keyword_id}_${slug}.png`,
+        dataUrl: it.output_path || '',
+        error: it.error_message || '',
+      };
+    }
+    setResultsMap(nextMap);
+    const runningNow = activeBatch.status === 'running' || activeBatch.status === 'stopping' || activeBatch.status === 'queued';
+    setIsRunning(runningNow);
+    const proc = activeBatch.items.find((i) => i.status === 'processing');
+    setCurrentItem(proc || null);
+  }, [activeBatch]);
 
   const handleUploadExcel = async (file, overrideSheet = null) => {
     if (!file) return;
@@ -435,18 +530,215 @@ export default function ExcelBulkWorkflow({ brand, onShowToast }) {
     onShowToast?.({ type: 'success', message: 'Excel bulk generation batch finished.' });
   };
 
-  const handleStartBatch = () => {
+  const handleStartBatch = async () => {
     const pending = selectedRows.filter((r) => resultsMap[r.keyword_id]?.status !== 'completed');
-    runRows(pending);
+    if (pending.length === 0) {
+      onShowToast?.({ type: 'info', message: 'All selected rows are already completed.' });
+      return;
+    }
+    try {
+      const itemsPayload = selectedRows.map((row, idx) => {
+        const pInfo = resolvePlatformAndSize(row.platform, row.size);
+        if (!pInfo.valid) {
+          throw new Error(`Row ${row.row_number} (${row.keyword_id}): ${pInfo.error}`);
+        }
+        return {
+          row_number: row.row_number || idx + 1,
+          keyword_id: row.keyword_id,
+          original_keyword: row.original_keyword || row.normalized_keyword || row.keyword_id,
+          normalized_keyword: row.normalized_keyword || '',
+          keyword_cluster: row.keyword_cluster || '',
+          primary_intent: row.primary_intent || '',
+          secondary_intent: row.secondary_intent || '',
+          platform: pInfo.platform,
+          format_id: pInfo.formatId,
+          target_width: pInfo.width,
+          target_height: pInfo.height,
+        };
+      });
+
+      const started = await backendApi.startBulkBatchV2({
+        source_filename: workbookMeta?.filename || 'excel_upload.xlsx',
+        sheet_name: selectedSheet || 'Master Intent',
+        brand_context: brand || {},
+        items: itemsPayload,
+      });
+      activeBatchIdRef.current = started.batch_id;
+      onBatchUpdated?.(started);
+      setIsRunning(true);
+      onShowToast?.({
+        type: 'success',
+        message: `Started durable background batch (${itemsPayload.length} keywords). You can navigate freely.`,
+      });
+    } catch (err) {
+      console.warn('Backend batch start failed, falling back to foreground runner:', err);
+      runRows(pending);
+    }
   };
 
-  const handleRetryFailed = () => {
+  const handleStopBatch = async () => {
+    stopRef.current = true;
+    if (activeBatch?.batch_id) {
+      try {
+        const stopped = await backendApi.stopBulkBatchV2(activeBatch.batch_id);
+        onBatchUpdated?.(stopped);
+        setIsRunning(stopped.status === 'stopping' || stopped.status === 'running');
+        onShowToast?.({
+          type: 'info',
+          message: stopped.status === 'stopping'
+            ? 'Stopping batch after the current keyword finishes...'
+            : 'Batch stopped. Completed posters are preserved.',
+        });
+      } catch (err) {
+        onShowToast?.({ type: 'error', message: err.message || 'Failed to stop batch' });
+      }
+    } else {
+      setIsRunning(false);
+    }
+  };
+
+  const handleResumeBatch = async () => {
+    if (!activeBatch?.batch_id) return;
+    try {
+      const resumed = await backendApi.resumeBulkBatchV2(activeBatch.batch_id);
+      onBatchUpdated?.(resumed);
+      setIsRunning(true);
+      onShowToast?.({ type: 'success', message: 'Resumed batch for remaining pending keywords.' });
+    } catch (err) {
+      onShowToast?.({ type: 'error', message: err.message || 'Failed to resume batch' });
+    }
+  };
+
+  const handleRetryFailed = async () => {
+    if (activeBatch?.batch_id) {
+      try {
+        const retried = await backendApi.retryFailedBulkBatchV2(activeBatch.batch_id);
+        onBatchUpdated?.(retried);
+        setIsRunning(true);
+        onShowToast?.({ type: 'info', message: 'Retrying failed batch items in background...' });
+        return;
+      } catch (err) {
+        onShowToast?.({ type: 'error', message: err.message || 'Retry failed' });
+        return;
+      }
+    }
     const failedRows = selectedRows.filter((r) => resultsMap[r.keyword_id]?.status === 'failed');
     if (failedRows.length === 0) {
       onShowToast?.({ type: 'info', message: 'No failed rows to retry.' });
       return;
     }
     runRows(failedRows, { reuseBatch: true });
+  };
+
+  const handleClearBatch = async () => {
+    if (!window.confirm('Clear the active batch workspace and start a new batch? Saved posters remain in My Posts.')) {
+      return;
+    }
+    if (activeBatch?.batch_id) {
+      try {
+        await backendApi.clearActiveBulkBatchV2(activeBatch.batch_id);
+      } catch (err) {
+        console.warn('Clear batch warning:', err);
+      }
+    }
+    activeBatchIdRef.current = null;
+    onBatchUpdated?.(null);
+    setWorkbookMeta(null);
+    setAllRows([]);
+    setResultsMap({});
+    setSelectedPublishIds(new Set());
+    setIsRunning(false);
+    setCurrentItem(null);
+  };
+
+  const handlePublishSingleItem = async (item) => {
+    if (!item?.item_id) return;
+    if (!window.confirm(`Publish "${item.headline || item.original_keyword}" to ${item.platform}?`)) return;
+    try {
+      const res = await backendApi.publishBatchItem(item.item_id, item.publishing_status === 'failed');
+      if (activeBatch?.batch_id) {
+        onBatchUpdated?.(await backendApi.getBulkBatchDetailV2(activeBatch.batch_id));
+      }
+      onRefreshSavedCount?.();
+      if (res.publishing_status === 'published') {
+        onShowToast?.({ type: 'success', message: `Published ${item.keyword_id} to ${item.platform}!` });
+      } else {
+        onShowToast?.({ type: 'error', message: res.error_message || `Publishing to ${item.platform} failed.` });
+      }
+    } catch (err) {
+      onShowToast?.({ type: 'error', message: err.message || 'Publish request failed.' });
+    }
+  };
+
+  const handleBulkPublish = async (onlySelected = false) => {
+    if (!activeBatch?.batch_id) return;
+    const readyItems = (activeBatch.items || []).filter(
+      (i) => i.status === 'completed' && i.poster_id && i.publishing_status !== 'published'
+    );
+    const targets = onlySelected
+      ? readyItems.filter((i) => selectedPublishIds.has(i.item_id))
+      : readyItems;
+
+    if (targets.length === 0) {
+      onShowToast?.({ type: 'info', message: 'No unpublished ready posters selected.' });
+      return;
+    }
+    if (!window.confirm(`Publish ${targets.length} poster(s) to their assigned social platforms now?`)) return;
+
+    setIsPublishingBulk(true);
+    try {
+      const res = await backendApi.publishBatchItems(
+        activeBatch.batch_id,
+        targets.map((t) => t.item_id)
+      );
+      onBatchUpdated?.(await backendApi.getBulkBatchDetailV2(activeBatch.batch_id));
+      onRefreshSavedCount?.();
+      const okCount = (res.results || []).filter((r) => r.publishing_status === 'published' && !r.skipped).length;
+      const failCount = (res.results || []).filter((r) => r.publishing_status === 'failed').length;
+      onShowToast?.({
+        type: failCount > 0 ? 'error' : 'success',
+        message: `Published: ${okCount}, Failed: ${failCount}.`,
+      });
+    } catch (err) {
+      onShowToast?.({ type: 'error', message: err.message || 'Bulk publishing failed.' });
+    } finally {
+      setIsPublishingBulk(false);
+    }
+  };
+
+  const handleSaveEditedReviewItem = async () => {
+    if (!editingReviewItem?.content_id) return;
+    setEditSaving(true);
+    try {
+      await backendApi.appendContentVersionV2(editingReviewItem.content_id, {
+        origin: 'human_edited',
+        headline: editingReviewItem.headline,
+        subheadline: editingReviewItem.subheadline || '',
+        description: editingReviewItem.description || '',
+        bullet_points: editingReviewItem.bullet_points || [],
+        cta: editingReviewItem.cta || '',
+        linkedin_caption: editingReviewItem.caption || '',
+        hashtags: editingReviewItem.hashtags || [],
+        change_summary: 'Edited in Bulk Review interface',
+      });
+      const updatedBatch = activeBatch?.batch_id
+        ? await backendApi.getBulkBatchDetailV2(activeBatch.batch_id)
+        : null;
+      const refreshedItem = updatedBatch?.items?.find((i) => i.item_id === editingReviewItem.item_id);
+      if (refreshedItem) {
+        await renderAndPersistBatchItemPoster(refreshedItem, brand);
+      }
+      if (activeBatch?.batch_id) {
+        onBatchUpdated?.(await backendApi.getBulkBatchDetailV2(activeBatch.batch_id));
+      }
+      onRefreshSavedCount?.();
+      setEditingReviewItem(null);
+      onShowToast?.({ type: 'success', message: 'Saved new content version and updated poster!' });
+    } catch (err) {
+      onShowToast?.({ type: 'error', message: err.message || 'Failed to save edits.' });
+    } finally {
+      setEditSaving(false);
+    }
   };
 
   const completedList = useMemo(
@@ -671,23 +963,37 @@ export default function ExcelBulkWorkflow({ brand, onShowToast }) {
           <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-slate-100">
             <div className="flex flex-wrap items-center gap-2">
               {!isRunning ? (
-                <button
-                  type="button"
-                  onClick={handleStartBatch}
-                  data-testid="excel-start-btn"
-                  className="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold flex items-center gap-1.5"
-                >
-                  <Play className="w-3.5 h-3.5" />
-                  <span>Generate {selectedRows.length} Posters</span>
-                </button>
+                activeBatch?.batch_id && activeBatch.status === 'stopped' && (activeBatch.items || []).some((i) => i.status === 'pending' || i.status === 'processing') ? (
+                  <button
+                    type="button"
+                    onClick={handleResumeBatch}
+                    data-testid="excel-resume-btn"
+                    className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold flex items-center gap-1.5"
+                  >
+                    <Play className="w-3.5 h-3.5" />
+                    <span>Resume Batch ({(activeBatch.items || []).filter((i) => i.status === 'pending').length} left)</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={handleStartBatch}
+                    data-testid="excel-start-btn"
+                    className="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold flex items-center gap-1.5"
+                  >
+                    <Play className="w-3.5 h-3.5" />
+                    <span>Generate {selectedRows.length} Posters</span>
+                  </button>
+                )
               ) : (
                 <button
                   type="button"
-                  onClick={() => { stopRef.current = true; }}
-                  className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold flex items-center gap-1.5"
+                  onClick={handleStopBatch}
+                  disabled={activeBatch?.status === 'stopping'}
+                  data-testid="excel-stop-btn"
+                  className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-60 text-white text-xs font-bold flex items-center gap-1.5"
                 >
                   <Square className="w-3.5 h-3.5" />
-                  <span>Stop Batch</span>
+                  <span>{activeBatch?.status === 'stopping' ? 'Stopping...' : 'Stop Batch'}</span>
                 </button>
               )}
 
@@ -700,6 +1006,18 @@ export default function ExcelBulkWorkflow({ brand, onShowToast }) {
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
                   <span>Retry Failed ({failedList.length})</span>
+                </button>
+              )}
+
+              {(activeBatch?.is_active || allRows.length > 0) && (
+                <button
+                  type="button"
+                  onClick={handleClearBatch}
+                  data-testid="excel-clear-batch-btn"
+                  className="px-3.5 py-2 rounded-xl border border-slate-200 hover:bg-rose-50 hover:border-rose-200 hover:text-rose-700 text-slate-600 text-xs font-bold flex items-center gap-1.5"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>New / Clear Batch</span>
                 </button>
               )}
             </div>
@@ -728,12 +1046,30 @@ export default function ExcelBulkWorkflow({ brand, onShowToast }) {
           </div>
 
           {/* Live Progress */}
-          {(isRunning || completedList.length > 0 || failedList.length > 0) && (
+          {(isRunning || activeBatch?.status === 'stopped' || completedList.length > 0 || failedList.length > 0) && (
             <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2 text-xs">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="font-bold text-slate-800">
-                  Completed: <span className="text-teal-700">{completedList.length}</span> / {selectedRows.length} | Failed: <span className="text-rose-600">{failedList.length}</span>
-                </span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-bold text-slate-800">
+                    Completed: <span className="text-teal-700">{completedList.length}</span> / {selectedRows.length} | Failed: <span className="text-rose-600">{failedList.length}</span>
+                  </span>
+                  {activeBatch?.status && (
+                    <span
+                      data-testid="excel-batch-status-badge"
+                      className={`px-2 py-0.5 rounded-md text-[10px] font-bold uppercase ${
+                        activeBatch.status === 'stopped' || activeBatch.status === 'stopping'
+                          ? 'bg-amber-100 text-amber-800'
+                          : activeBatch.status === 'completed'
+                            ? 'bg-emerald-100 text-emerald-800'
+                            : activeBatch.status === 'failed'
+                              ? 'bg-rose-100 text-rose-800'
+                              : 'bg-blue-100 text-blue-800'
+                      }`}
+                    >
+                      {activeBatch.status}
+                    </span>
+                  )}
+                </div>
                 {currentItem && (
                   <span className="text-blue-700 font-semibold flex items-center gap-1.5">
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -830,10 +1166,13 @@ export default function ExcelBulkWorkflow({ brand, onShowToast }) {
                         {rec?.status === 'completed' && (
                           <span className="inline-flex items-center gap-1 text-teal-700 font-bold"><CheckCircle2 className="w-3.5 h-3.5" /> Done</span>
                         )}
+                        {rec?.status === 'processing' && (
+                          <span className="inline-flex items-center gap-1 text-blue-600 font-bold"><Loader2 className="w-3.5 h-3.5 animate-spin" /> Processing</span>
+                        )}
                         {rec?.status === 'failed' && (
                           <span className="inline-flex items-center gap-1 text-rose-600 font-bold" title={rec.error}><AlertCircle className="w-3.5 h-3.5" /> Failed</span>
                         )}
-                        {!rec && <span className="text-slate-400">Pending</span>}
+                        {(!rec || rec.status === 'pending') && <span className="text-slate-400">Pending</span>}
                       </td>
                       <td className="p-2.5 text-right">
                         {rec?.dataUrl && (
@@ -856,6 +1195,251 @@ export default function ExcelBulkWorkflow({ brand, onShowToast }) {
                 })}
               </tbody>
             </table>
+          </div>
+        </div>
+      )}
+
+      {/* Phase 5 & 6: Bulk Poster Review & Multi-Platform Publishing Cards */}
+      {activeBatch?.items?.some((it) => it.status === 'completed') && (
+        <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 className="text-base font-bold text-slate-900">
+                Bulk Poster Review &amp; Multi-Platform Publishing
+              </h3>
+              <p className="text-xs text-slate-500">
+                Review headlines, captions, and hashtags, edit before publishing, and publish each poster to its assigned platform.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  const ready = activeBatch.items.filter((i) => i.status === 'completed' && i.poster_id && i.publishing_status !== 'published');
+                  setSelectedPublishIds(new Set(ready.map((i) => i.item_id)));
+                }}
+                className="px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                Select All Ready
+              </button>
+              <button
+                type="button"
+                disabled={isPublishingBulk || selectedPublishIds.size === 0}
+                onClick={() => handleBulkPublish(true)}
+                className="px-3.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold flex items-center gap-1.5 disabled:opacity-40"
+              >
+                <Send className="w-3.5 h-3.5" />
+                <span>Publish Selected ({selectedPublishIds.size})</span>
+              </button>
+              <button
+                type="button"
+                disabled={isPublishingBulk}
+                onClick={() => handleBulkPublish(false)}
+                className="px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold flex items-center gap-1.5 disabled:opacity-40"
+              >
+                <Send className="w-3.5 h-3.5" />
+                <span>Publish All</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+            {activeBatch.items.filter((it) => it.status === 'completed').map((it) => {
+              const isChecked = selectedPublishIds.has(it.item_id);
+              const pubStatus = it.publishing_status || 'ready';
+              return (
+                <div
+                  key={it.item_id}
+                  data-testid={`bulk-review-card-${it.keyword_id}`}
+                  className="rounded-xl border border-slate-200 bg-slate-50/40 p-4 flex flex-col gap-3"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <label className="flex items-center gap-2 text-xs font-bold text-slate-800 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={isChecked}
+                        disabled={!it.poster_id || pubStatus === 'published'}
+                        onChange={() => {
+                          const next = new Set(selectedPublishIds);
+                          if (next.has(it.item_id)) next.delete(it.item_id);
+                          else next.add(it.item_id);
+                          setSelectedPublishIds(next);
+                        }}
+                      />
+                      <span className="font-mono text-slate-600">{it.keyword_id}</span>
+                      <span className="px-2 py-0.5 rounded bg-blue-50 text-blue-700">{it.platform}</span>
+                    </label>
+                    <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                      pubStatus === 'published' ? 'bg-emerald-100 text-emerald-700' :
+                      pubStatus === 'failed' ? 'bg-rose-100 text-rose-700' :
+                      pubStatus === 'publishing' ? 'bg-amber-100 text-amber-700' :
+                      'bg-slate-200 text-slate-700'
+                    }`}>
+                      {pubStatus}
+                    </span>
+                  </div>
+
+                  <div className="aspect-square bg-white rounded-lg border border-slate-200 overflow-hidden flex items-center justify-center">
+                    {it.output_path ? (
+                      <img src={it.output_path} alt={it.headline || it.original_keyword} className="w-full h-full object-contain" />
+                    ) : (
+                      <div className="text-xs text-slate-400 flex items-center gap-1.5">
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        <span>Rendering poster...</span>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="space-y-1 text-xs">
+                    <div className="text-[11px] text-slate-500">Keyword: <strong className="text-slate-700">{it.original_keyword}</strong> ({it.target_width}×{it.target_height})</div>
+                    <div className="font-bold text-slate-900 line-clamp-2">{it.headline}</div>
+                    <p className="text-slate-600 line-clamp-3">{it.linkedin_caption || it.description}</p>
+                    {it.hashtags?.length > 0 && (
+                      <div className="text-[11px] text-blue-600 truncate">
+                        {it.hashtags.map((h) => (String(h).startsWith('#') ? h : `#${h}`)).join(' ')}
+                      </div>
+                    )}
+                    {it.cta && <div className="text-[11px] font-semibold text-slate-700">CTA: {it.cta}</div>}
+                    {it.error_message && <div className="text-[11px] text-rose-600">{it.error_message}</div>}
+                  </div>
+
+                  <div className="mt-auto pt-2 border-t border-slate-200 flex flex-wrap items-center gap-1.5">
+                    {it.output_path && (
+                      <button
+                        type="button"
+                        onClick={() => openPreviewModal({ ...it, dataUrl: it.output_path, filename: `${it.keyword_id}.png` })}
+                        className="px-2.5 py-1 rounded-lg border border-slate-200 bg-white text-[11px] font-semibold text-slate-700 hover:bg-slate-50 flex items-center gap-1"
+                      >
+                        <Eye className="w-3 h-3" /> Preview
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setEditingReviewItem({
+                        item_id: it.item_id,
+                        content_id: it.content_id,
+                        keyword_id: it.keyword_id,
+                        headline: it.headline || '',
+                        subheadline: it.subheadline || '',
+                        description: it.description || '',
+                        bullet_points: it.bullet_points || [],
+                        cta: it.cta || '',
+                        caption: it.linkedin_caption || '',
+                        hashtags: it.hashtags || [],
+                      })}
+                      className="px-2.5 py-1 rounded-lg border border-slate-200 bg-white text-[11px] font-semibold text-slate-700 hover:bg-slate-50 flex items-center gap-1"
+                    >
+                      <Edit3 className="w-3 h-3" /> Edit
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const text = `${it.linkedin_caption || it.description || ''}\n\n${(it.hashtags || []).map((h) => (String(h).startsWith('#') ? h : `#${h}`)).join(' ')}`.trim();
+                        navigator.clipboard?.writeText(text);
+                        onShowToast?.({ type: 'success', message: `Copied caption for ${it.keyword_id}` });
+                      }}
+                      className="px-2.5 py-1 rounded-lg border border-slate-200 bg-white text-[11px] font-semibold text-slate-700 hover:bg-slate-50 flex items-center gap-1"
+                    >
+                      <Copy className="w-3 h-3" /> Copy
+                    </button>
+                    {it.output_path && (
+                      <a
+                        href={it.output_path}
+                        download={`${it.keyword_id}.png`}
+                        className="px-2.5 py-1 rounded-lg border border-slate-200 bg-white text-[11px] font-semibold text-slate-700 hover:bg-slate-50 flex items-center gap-1"
+                      >
+                        <Download className="w-3 h-3" /> PNG
+                      </a>
+                    )}
+                    <button
+                      type="button"
+                      disabled={!it.poster_id || pubStatus === 'published' || pubStatus === 'publishing'}
+                      onClick={() => handlePublishSingleItem(it)}
+                      className="ml-auto px-2.5 py-1 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-bold flex items-center gap-1 disabled:opacity-40"
+                    >
+                      <Send className="w-3 h-3" /> {pubStatus === 'failed' ? 'Retry Publish' : `Publish to ${it.platform}`}
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* Edit Review Content Modal */}
+      {editingReviewItem && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-lg w-full p-5 shadow-2xl space-y-3">
+            <div className="flex items-center justify-between">
+              <h4 className="text-sm font-bold text-slate-900">Edit Content — {editingReviewItem.keyword_id}</h4>
+              <button type="button" onClick={() => setEditingReviewItem(null)} className="p-1 rounded-lg hover:bg-slate-100">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="space-y-2 text-xs">
+              <label className="block font-semibold text-slate-700">
+                Headline
+                <input
+                  type="text"
+                  value={editingReviewItem.headline}
+                  onChange={(e) => setEditingReviewItem((prev) => ({ ...prev, headline: e.target.value }))}
+                  className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2"
+                />
+              </label>
+              <label className="block font-semibold text-slate-700">
+                Description
+                <textarea
+                  rows={2}
+                  value={editingReviewItem.description}
+                  onChange={(e) => setEditingReviewItem((prev) => ({ ...prev, description: e.target.value }))}
+                  className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2"
+                />
+              </label>
+              <label className="block font-semibold text-slate-700">
+                CTA
+                <input
+                  type="text"
+                  value={editingReviewItem.cta}
+                  onChange={(e) => setEditingReviewItem((prev) => ({ ...prev, cta: e.target.value }))}
+                  className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2"
+                />
+              </label>
+              <label className="block font-semibold text-slate-700">
+                Social Caption
+                <textarea
+                  rows={4}
+                  value={editingReviewItem.caption}
+                  onChange={(e) => setEditingReviewItem((prev) => ({ ...prev, caption: e.target.value }))}
+                  className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2"
+                />
+              </label>
+              <label className="block font-semibold text-slate-700">
+                Hashtags (comma separated)
+                <input
+                  type="text"
+                  value={(editingReviewItem.hashtags || []).join(', ')}
+                  onChange={(e) => setEditingReviewItem((prev) => ({
+                    ...prev,
+                    hashtags: e.target.value.split(',').map((s) => s.trim()).filter(Boolean),
+                  }))}
+                  className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2"
+                />
+              </label>
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button type="button" onClick={() => setEditingReviewItem(null)} className="px-3.5 py-2 rounded-xl border border-slate-200 text-xs font-semibold">
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={editSaving}
+                onClick={handleSaveEditedReviewItem}
+                className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold disabled:opacity-50"
+              >
+                {editSaving ? 'Saving...' : 'Save New Version'}
+              </button>
+            </div>
           </div>
         </div>
       )}

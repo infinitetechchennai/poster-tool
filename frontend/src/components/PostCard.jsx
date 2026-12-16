@@ -23,6 +23,7 @@ export default function PostCard({
 }) {
   const [copiedCaption, setCopiedCaption] = useState(false);
   const [downloadMenu, setDownloadMenu] = useState(false);
+  const [imageFailed, setImageFailed] = useState(false);
 
   const handleCopyCaption = async () => {
     const ok = await exportService.copyTextToClipboard(post.caption);
@@ -55,16 +56,19 @@ export default function PostCard({
     <div className="bg-white rounded-2xl border border-slate-200/80 shadow-card hover:shadow-card-hover transition-all flex flex-col overflow-hidden group">
       {/* Thumbnail Area */}
       <div className="relative aspect-square w-full bg-slate-100 overflow-hidden border-b border-slate-100 flex items-center justify-center">
-        {post.dataUrl ? (
+        {post.dataUrl && !imageFailed ? (
           <img
             src={post.dataUrl}
             alt={post.headline || post.topic}
+            onError={() => setImageFailed(true)}
             className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-300"
           />
         ) : (
           <div className="flex flex-col items-center justify-center p-6 text-center text-slate-400">
             <Sparkles className="w-8 h-8 mb-2 opacity-50" />
-            <span className="text-xs font-medium">Generating preview...</span>
+            <span className="text-xs font-medium">
+              {imageFailed ? 'Preview file missing on disk' : 'Generating preview...'}
+            </span>
           </div>
         )}
 
@@ -129,20 +133,52 @@ export default function PostCard({
             {post.categoryName}
           </div>
         )}
+
+        {/* Platform & Publishing Status Badges */}
+        <div className="absolute top-3 right-3 flex flex-col items-end gap-1">
+          {post.platform && (
+            <span className="px-2 py-0.5 rounded-md bg-blue-600/90 backdrop-blur-md text-[10px] font-bold text-white shadow-sm">
+              {post.platform}
+            </span>
+          )}
+          {post.publishingStatus && (
+            <span className={`px-2 py-0.5 rounded-md text-[10px] font-bold uppercase shadow-sm ${
+              post.publishingStatus === 'published'
+                ? 'bg-emerald-600/90 text-white'
+                : post.publishingStatus === 'failed'
+                  ? 'bg-rose-600/90 text-white'
+                  : 'bg-amber-500/90 text-white'
+            }`}>
+              {post.publishingStatus}
+            </span>
+          )}
+        </div>
       </div>
 
       {/* Content Details */}
       <div className="p-4 flex-1 flex flex-col justify-between">
         <div>
-          <p className="text-xs font-semibold text-blue-600 line-clamp-1 mb-1">
-            {post.topic || 'Custom Post'}
-          </p>
+          <div className="flex items-center justify-between gap-2 mb-1">
+            <p className="text-xs font-semibold text-blue-600 line-clamp-1">
+              {post.topic || 'Custom Post'}
+            </p>
+            {(post.sizeLabel || post.format) && (
+              <span className="text-[10px] font-medium text-slate-400 shrink-0">
+                {post.sizeLabel || post.format}
+              </span>
+            )}
+          </div>
           <h4 className="text-sm font-bold text-slate-900 line-clamp-2 leading-snug">
             {post.headline || 'Untitled Post'}
           </h4>
           <p className="text-xs text-slate-500 line-clamp-2 mt-1.5 leading-relaxed">
             {post.description}
           </p>
+          {post.hashtags && (
+            <p className="text-[11px] text-purple-600 line-clamp-1 mt-1 font-medium">
+              {post.hashtags}
+            </p>
+          )}
         </div>
 
         {/* Card Footer Actions */}

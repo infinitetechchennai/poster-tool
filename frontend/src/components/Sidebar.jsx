@@ -12,6 +12,8 @@ import {
   ChevronRight
 } from 'lucide-react';
 
+import { getPathForTab } from '../utils/routes';
+
 export default function Sidebar({ activeTab, setActiveTab, brand, savedPostsCount = 0, isMobileOpen, setIsMobileOpen }) {
   const navItems = [
     {
@@ -104,9 +106,11 @@ export default function Sidebar({ activeTab, setActiveTab, brand, savedPostsCoun
             const Icon = item.icon;
             const isActive = activeTab === item.id;
             return (
-              <button
+              <a
                 key={item.id}
-                onClick={() => {
+                href={getPathForTab(item.id)}
+                onClick={(e) => {
+                  e.preventDefault();
                   setActiveTab(item.id);
                   setIsMobileOpen(false);
                 }}
@@ -139,7 +143,7 @@ export default function Sidebar({ activeTab, setActiveTab, brand, savedPostsCoun
                     {item.count}
                   </span>
                 )}
-              </button>
+              </a>
             );
           })}
         </nav>

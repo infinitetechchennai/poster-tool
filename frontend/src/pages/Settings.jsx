@@ -29,7 +29,6 @@ export default function Settings({
   const [formData, setFormData] = useState({
     ...DEFAULT_SETTINGS,
     ...appSettings,
-    pollinationsApiKey: pollinationsService.getApiKey(),
     pollinationsModel: pollinationsService.getPreferredModel()
   });
   const [isTestingOllama, setIsTestingOllama] = useState(false);
@@ -65,11 +64,12 @@ export default function Settings({
   };
 
   const handleSaveSettings = () => {
-    pollinationsService.setApiKey(formData.pollinationsApiKey);
+    pollinationsService.setApiKey('');
     pollinationsService.setPreferredModel(formData.pollinationsModel);
-    const ok = storageService.saveAppSettings(formData);
+    const { pollinationsApiKey: _omit, ...safeSettings } = formData;
+    const ok = storageService.saveAppSettings(safeSettings);
     if (ok) {
-      setAppSettings(formData);
+      setAppSettings(safeSettings);
       onShowToast?.({ type: 'success', message: 'Settings saved successfully!' });
     } else {
       onShowToast?.({ type: 'error', message: 'Failed to save settings.' });
@@ -287,27 +287,14 @@ export default function Settings({
               <div>
                 <div className="flex items-center justify-between mb-1">
                   <label className="block text-xs font-bold text-slate-700 uppercase">
-                    Pollinations API Key (Optional)
+                    Pollinations API Key (Server-Side)
                   </label>
-                  <a
-                    href="https://enter.pollinations.ai"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="text-[11px] text-cyan-600 hover:text-cyan-700 font-semibold flex items-center gap-0.5 hover:underline"
-                  >
-                    <span>Get Free Key</span>
-                    <ExternalLink className="w-3 h-3" />
-                  </a>
+                  <span className="text-[11px] text-emerald-700 font-semibold">
+                    Managed in backend/.env
+                  </span>
                 </div>
-                <input
-                  type="password"
-                  value={formData.pollinationsApiKey || ''}
-                  onChange={(e) => setFormData(prev => ({ ...prev, pollinationsApiKey: e.target.value }))}
-                  placeholder="Enter your key from enter.pollinations.ai"
-                  className="w-full px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-xs font-mono text-slate-900 focus:outline-none focus:ring-2 focus:ring-cyan-500/20 focus:border-cyan-600"
-                />
-                <p className="text-[11px] text-slate-500 mt-1">
-                  Unlocks unmetered FLUX generation and bypasses public anonymous queue throttling.
+                <p className="text-[11px] text-slate-600 bg-white border border-slate-200 rounded-xl px-3.5 py-2.5">
+                  For security, <code className="font-mono">POLLINATIONS_API_KEY</code> is configured server-side in <code className="font-mono">backend/.env</code> and is never stored in browser <code className="font-mono">localStorage</code>.
                 </p>
               </div>
             </div>
