@@ -12,29 +12,17 @@ export const POLLINATIONS_MODELS = [
 
 export const pollinationsService = {
   getApiKey() {
-    const rawKey = (
-      (typeof window !== 'undefined' ? localStorage.getItem('postcraft_pollinations_key') : '') ||
-      (typeof import.meta !== 'undefined' && import.meta.env ? import.meta.env.VITE_POLLINATIONS_API_KEY : '') ||
-      ''
-    ).trim();
-
-    // If the key is the known zero-balance key or expired, ignore it to avoid HTTP 402
-    if (rawKey.startsWith('sk_nG34') || rawKey === 'null' || rawKey === 'undefined') {
-      if (typeof window !== 'undefined') {
-        try { localStorage.removeItem('postcraft_pollinations_key'); } catch (_) {}
-      }
-      return '';
+    // Pollinations API key is managed server-side in backend/.env (POLLINATIONS_API_KEY).
+    // Clean up any legacy browser localStorage entry for security.
+    if (typeof window !== 'undefined') {
+      try { localStorage.removeItem('postcraft_pollinations_key'); } catch (_) {}
     }
-    return rawKey;
+    return '';
   },
 
-  setApiKey(key) {
+  setApiKey() {
     if (typeof window !== 'undefined') {
-      if (!key) {
-        localStorage.removeItem('postcraft_pollinations_key');
-      } else {
-        localStorage.setItem('postcraft_pollinations_key', key.trim());
-      }
+      try { localStorage.removeItem('postcraft_pollinations_key'); } catch (_) {}
     }
   },
 

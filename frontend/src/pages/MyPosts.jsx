@@ -28,7 +28,32 @@ export default function MyPosts({
   refreshTrigger
 }) {
   const [posts, setPosts] = useState([]);
-  const [searchQuery, setSearchQuery] = useState('');
+  const [searchQuery, setSearchQuery] = useState(() => new URLSearchParams(window.location.search).get('q') || '');
+  const [platformFilter, setPlatformFilter] = useState(() => new URLSearchParams(window.location.search).get('platform') || 'ALL');
+  const [batchFilter, setBatchFilter] = useState(() => new URLSearchParams(window.location.search).get('batch') || 'ALL');
+  const [publishStatusFilter, setPublishStatusFilter] = useState(() => new URLSearchParams(window.location.search).get('status') || 'ALL');
+
+  useEffect(() => {
+    if (!window.location.pathname.startsWith('/my-posts')) return;
+    const url = new URL(window.location.href);
+    if (searchQuery) url.searchParams.set('q', searchQuery); else url.searchParams.delete('q');
+    if (platformFilter !== 'ALL') url.searchParams.set('platform', platformFilter); else url.searchParams.delete('platform');
+    if (batchFilter !== 'ALL') url.searchParams.set('batch', batchFilter); else url.searchParams.delete('batch');
+    if (publishStatusFilter !== 'ALL') url.searchParams.set('status', publishStatusFilter); else url.searchParams.delete('status');
+    window.history.replaceState({}, '', url.pathname + url.search);
+  }, [searchQuery, platformFilter, batchFilter, publishStatusFilter]);
+
+  useEffect(() => {
+    const onPop = () => {
+      const sp = new URLSearchParams(window.location.search);
+      setSearchQuery(sp.get('q') || '');
+      setPlatformFilter(sp.get('platform') || 'ALL');
+      setBatchFilter(sp.get('batch') || 'ALL');
+      setPublishStatusFilter(sp.get('status') || 'ALL');
+    };
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, []);
   const [previewModalPost, setPreviewModalPost] = useState(null);
   const [publishingHistory, setPublishingHistory] = useState([]);
   const [retryingKey, setRetryingKey] = useState(null);
@@ -46,8 +71,8 @@ export default function MyPosts({
     try {
       const [dbRes, v2Posters, v2Contents] = await Promise.all([
         backendApi.getSavedPostersFromDb(),
-        backendApi.listPostersV2(null, 50),
-        backendApi.listContentsV2({ limit: 50 }),
+        backendApi.listPostersV2(null, 200),
+        backendApi.listContentsV2({ limit: 200 }),
       ]);
 
       const contentById = new Map((v2Contents || []).map((c) => [c.content_id, c]));
@@ -67,14 +92,30 @@ export default function MyPosts({
             contentId: vp.content_id,
             currentVersionId: vp.version_id,
             currentVersionNumber: cMeta?.current_version_number || 1,
-            reviewStatus: cMeta?.review_status || 'draft',
-            headline: cMeta?.topic || 'Saved Poster',
-            topic: cMeta?.topic || 'Saved Poster',
-            category: cMeta?.category || 'services',
-            dataUrl: vp.output_path,
+            reviewStatus: vp.review_status || cMeta?.review_status || 'draft',
+            keyword_id: vp.keyword_id || cMeta?.keyword_id || '',
+            original_keyword: vp.original_keyword || cMeta?.topic || '',
+            batchId: vp.batch_id || cMeta?.batch_id || null,
+            platform: vp.platform || cMeta?.platform || 'Instagram',
+            publishingStatus: vp.publishing_status || 'saved',
+            externalPostId: vp.external_post_id || null,
+            externalPostUrl: vp.external_post_url || null,
+            headline: vp.headline || cMeta?.topic || 'Saved Poster',
+            subheadline: vp.subheadline || '',
+            topic: vp.original_keyword || cMeta?.topic || 'Saved Poster',
+            description: vp.description || '',
+            points: Array.isArray(vp.points) ? vp.points : [],
+            keyPoints: Array.isArray(vp.points) ? vp.points : [],
+            cta: vp.cta || '',
+            caption: vp.linkedin_caption || '',
+            hashtags: Array.isArray(vp.hashtags) ? vp.hashtags : [],
+            category: vp.category || cMeta?.category || 'services',
+            dataUrl: (vp.output_path && vp.output_path.includes('output_posters/') && !vp.output_path.startsWith('/output_posters/'))
+              ? `/output_posters/${vp.output_path.split('output_posters/')[1].replace(/^\/+/, '')}`
+              : vp.output_path,
             output_path: vp.output_path,
-            styleId: cMeta?.template_id || 'signature-orange-1080',
-            formatId: cMeta?.format_id || 'instagram-square',
+            styleId: vp.template_id || cMeta?.template_id || 'signature-orange-1080',
+            formatId: vp.format_id || cMeta?.format_id || 'instagram-square',
             savedAt: vp.rendered_at,
             source: 'PostgreSQL v2',
           });
@@ -89,7 +130,13 @@ export default function MyPosts({
             headline: dp.title || dp.header,
             topic: dp.title,
             description: dp.description,
-            dataUrl: dp.output_path || dp.image_url,
+            dataUrl: (() => {
+              const raw = dp.output_path || dp.image_url || '';
+              if (raw.includes('output_posters/') && !raw.startsWith('/output_posters/')) {
+                return `/output_posters/${raw.split('output_posters/')[1].replace(/^\/+/, '')}`;
+              }
+              return raw;
+            })(),
             output_path: dp.output_path,
             styleId: dp.template_id,
             formatId: dp.aspect_ratio,
@@ -147,14 +194,24 @@ export default function MyPosts({
     }
   };
 
+  const availablePlatforms = Array.from(new Set(posts.map((p) => p.platform).filter(Boolean))).sort();
+  const availableBatches = Array.from(new Set(posts.map((p) => p.batchId).filter(Boolean)));
+  const availablePubStatuses = Array.from(new Set(posts.map((p) => p.publishingStatus).filter(Boolean))).sort();
+
   // Filter posts
   const filteredPosts = posts.filter(p => {
     const q = searchQuery.toLowerCase();
-    return (
+    const matchesSearch = !q || (
       (p.headline && p.headline.toLowerCase().includes(q)) ||
       (p.topic && p.topic.toLowerCase().includes(q)) ||
+      (p.original_keyword && p.original_keyword.toLowerCase().includes(q)) ||
+      (p.keyword_id && p.keyword_id.toLowerCase().includes(q)) ||
       (p.description && p.description.toLowerCase().includes(q))
     );
+    const matchesPlatform = platformFilter === 'ALL' || (p.platform || '').toLowerCase() === platformFilter.toLowerCase();
+    const matchesBatch = batchFilter === 'ALL' || String(p.batchId || '') === batchFilter;
+    const matchesPub = publishStatusFilter === 'ALL' || (p.publishingStatus || '').toLowerCase() === publishStatusFilter.toLowerCase();
+    return matchesSearch && matchesPlatform && matchesBatch && matchesPub;
   });
 
   const handleReopenWithHydration = async (postItem) => {
@@ -248,17 +305,54 @@ export default function MyPosts({
         </div>
       </div>
 
-      {/* Search Bar if posts exist */}
+      {/* Search & Filter Bar if posts exist */}
       {posts.length > 0 && (
-        <div className="relative">
-          <Search className="w-4 h-4 text-slate-400 absolute left-4 top-1/2 -translate-y-1/2" />
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search saved posts by headline, topic, or keyword..."
-            className="w-full pl-11 pr-4 py-3 rounded-xl border border-slate-200 bg-white text-sm text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600 shadow-sm"
-          />
+        <div className="flex flex-col md:flex-row gap-3">
+          <div className="relative flex-1">
+            <Search className="w-4 h-4 text-slate-400 absolute left-4 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search saved posts by headline, topic, or keyword..."
+              className="w-full pl-11 pr-4 py-3 rounded-xl border border-slate-200 bg-white text-sm text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600 shadow-sm"
+            />
+          </div>
+          <select
+            value={platformFilter}
+            onChange={(e) => setPlatformFilter(e.target.value)}
+            data-testid="myposts-platform-filter"
+            className="px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 shadow-sm"
+          >
+            <option value="ALL">All Platforms</option>
+            {availablePlatforms.map((plat) => (
+              <option key={plat} value={plat}>{plat}</option>
+            ))}
+          </select>
+          {availableBatches.length > 0 && (
+            <select
+              value={batchFilter}
+              onChange={(e) => setBatchFilter(e.target.value)}
+              data-testid="myposts-batch-filter"
+              className="px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 shadow-sm"
+            >
+              <option value="ALL">All Batches</option>
+              {availableBatches.map((bid) => (
+                <option key={bid} value={bid}>Batch {String(bid).slice(0, 8)}…</option>
+              ))}
+            </select>
+          )}
+          <select
+            value={publishStatusFilter}
+            onChange={(e) => setPublishStatusFilter(e.target.value)}
+            data-testid="myposts-status-filter"
+            className="px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 shadow-sm"
+          >
+            <option value="ALL">All Statuses</option>
+            {availablePubStatuses.map((st) => (
+              <option key={st} value={st}>{st}</option>
+            ))}
+          </select>
         </div>
       )}
 

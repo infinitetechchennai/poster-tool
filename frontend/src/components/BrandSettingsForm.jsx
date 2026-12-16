@@ -1,4 +1,5 @@
 import React, { useRef } from 'react';
+import { backendApi } from '../services/backendApi';
 import {
   Upload,
   Image as ImageIcon,
@@ -20,7 +21,7 @@ export default function BrandSettingsForm({
 }) {
   const fileInputRef = useRef(null);
 
-  const handleLogoUpload = (e) => {
+  const handleLogoUpload = async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
 
@@ -34,11 +35,22 @@ export default function BrandSettingsForm({
       return;
     }
 
+    try {
+      const res = await backendApi.uploadBrandLogoV2(file);
+      if (res?.logo_url) {
+        setBrand(prev => ({ ...prev, logoUrl: res.logo_url }));
+        onShowToast?.({ type: 'success', message: 'Logo uploaded to durable server storage!' });
+        return;
+      }
+    } catch (err) {
+      console.warn('Durable logo upload fallback:', err);
+    }
+
     const reader = new FileReader();
     reader.onload = (uploadEvent) => {
       const dataUrl = uploadEvent.target?.result;
       setBrand(prev => ({ ...prev, logoUrl: dataUrl }));
-      onShowToast?.({ type: 'success', message: 'Logo uploaded successfully!' });
+      onShowToast?.({ type: 'success', message: 'Logo uploaded locally!' });
     };
     reader.readAsDataURL(file);
   };

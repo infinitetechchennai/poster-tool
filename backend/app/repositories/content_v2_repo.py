@@ -7,14 +7,19 @@ from sqlalchemy import or_, select
 from sqlalchemy.orm import Session, selectinload
 
 from backend.app.models.content_v2 import (
+    BulkBatchItem,
     BulkGenerationBatch,
     ContentReview,
     ContentVersion,
     GeneratedContent,
     PosterV2,
+    WorkspaceSetting,
 )
 from backend.app.schemas.content_v2 import (
     BulkBatchCreate,
+    BulkBatchDetailResponse,
+    BulkBatchItemResponse,
+    BulkBatchStartRequest,
     BulkBatchUpdate,
     ContentReviewCreate,
     ContentVersionPayload,
@@ -367,17 +372,352 @@ def create_poster_metadata(db: Session, payload: PosterV2Create) -> PosterV2:
     db.add(poster)
     db.commit()
     db.refresh(poster)
+
+    # Link bulk batch item if this content belongs to a persistent batch
+    linked_items = db.execute(
+        select(BulkBatchItem).where(BulkBatchItem.content_id == payload.content_id)
+    ).scalars().all()
+    if linked_items:
+        for item in linked_items:
+            item.poster_id = poster.poster_id
+            if item.publishing_status in ("generated", "ready"):
+                item.publishing_status = "saved"
+        db.commit()
+
     return poster
 
 
 def list_posters_v2(
     db: Session,
     content_id: Optional[UUID] = None,
+    platform: Optional[str] = None,
+    batch_id: Optional[UUID] = None,
+    publishing_status: Optional[str] = None,
+    source_mode: Optional[str] = None,
     limit: int = 50,
     offset: int = 0,
-) -> List[PosterV2]:
-    stmt = select(PosterV2)
+) -> List[dict]:
+    stmt = (
+        select(PosterV2)
+        .join(PosterV2.content)
+        .options(
+            selectinload(PosterV2.content).selectinload(GeneratedContent.versions),
+        )
+        .where(
+            PosterV2.content_id.is_not(None),
+            GeneratedContent.is_archived.is_(False),
+        )
+    )
     if content_id:
         stmt = stmt.where(PosterV2.content_id == content_id)
+    if source_mode:
+        stmt = stmt.where(GeneratedContent.source_mode == source_mode)
     stmt = stmt.order_by(PosterV2.rendered_at.desc()).limit(limit).offset(offset)
-    return list(db.execute(stmt).scalars().all())
+    posters = list(db.execute(stmt).scalars().all())
+
+    content_ids = [p.content_id for p in posters if p.content_id]
+    batch_items_by_cid = {}
+    if content_ids:
+        b_items = db.execute(
+            select(BulkBatchItem).where(BulkBatchItem.content_id.in_(content_ids))
+        ).scalars().all()
+        for bi in b_items:
+            batch_items_by_cid[bi.content_id] = bi
+
+    results: List[dict] = []
+    for p in posters:
+        c = p.content
+        ver = None
+        if c and c.versions:
+            if p.version_id:
+                ver = next((v for v in c.versions if v.version_id == p.version_id), None)
+            if not ver:
+                ver = next((v for v in c.versions if v.version_number == c.current_version_number), c.versions[-1])
+        bi = batch_items_by_cid.get(p.content_id) if p.content_id else None
+
+        eff_platform = (bi.platform if bi else None) or (c.platform if c else None)
+        eff_batch_id = (bi.batch_id if bi else None) or (c.batch_id if c else None)
+        eff_pub_status = bi.publishing_status if bi else "saved"
+
+        if platform and (eff_platform or "").lower() != platform.lower():
+            continue
+        if batch_id and eff_batch_id != batch_id:
+            continue
+        if publishing_status and eff_pub_status.lower() != publishing_status.lower():
+            continue
+
+        raw_out = p.output_path or ""
+        norm_out = (
+            "/output_posters/" + raw_out.split("output_posters/", 1)[1].lstrip("/")
+            if raw_out and "output_posters/" in raw_out and not raw_out.startswith("/output_posters/")
+            else p.output_path
+        )
+        results.append({
+            "poster_id": p.poster_id,
+            "poster_content_id": p.poster_content_id,
+            "content_id": p.content_id,
+            "version_id": p.version_id,
+            "render_engine": p.render_engine,
+            "output_format": p.output_format,
+            "output_path": norm_out,
+            "dimensions_width": p.dimensions_width,
+            "dimensions_height": p.dimensions_height,
+            "rendered_at": p.rendered_at,
+            "source_mode": c.source_mode if c else None,
+            "keyword_id": (bi.keyword_id if bi else None) or (c.keyword_id if c else None),
+            "original_keyword": (bi.original_keyword if bi else None) or (c.topic if c else None),
+            "batch_id": eff_batch_id,
+            "category": c.category if c else None,
+            "template_id": c.template_id if c else None,
+            "platform": eff_platform,
+            "format_id": c.format_id if c else None,
+            "headline": ver.headline if ver else (c.topic if c else None),
+            "subheadline": ver.subheadline if ver else None,
+            "description": ver.description if ver else None,
+            "points": list(ver.bullet_points or []) if ver else [],
+            "cta": ver.cta if ver else None,
+            "secondary_message": ver.secondary_message if ver else None,
+            "linkedin_caption": ver.linkedin_caption if ver else None,
+            "hashtags": list(ver.hashtags or []) if ver else [],
+            "raw_payload": dict(ver.raw_payload or {}) if ver else {},
+            "review_status": c.review_status if c else None,
+            "publishing_status": eff_pub_status,
+            "external_post_id": bi.external_post_id if bi else None,
+            "external_post_url": bi.external_post_url if bi else None,
+        })
+    return results
+
+
+def _serialize_batch_detail(db: Session, batch: BulkGenerationBatch) -> BulkBatchDetailResponse:
+    items = db.execute(
+        select(BulkBatchItem)
+        .options(
+            selectinload(BulkBatchItem.content).selectinload(GeneratedContent.versions),
+            selectinload(BulkBatchItem.poster),
+        )
+        .where(BulkBatchItem.batch_id == batch.batch_id)
+        .order_by(BulkBatchItem.row_number.asc())
+    ).scalars().all()
+
+    item_responses: List[BulkBatchItemResponse] = []
+    for item in items:
+        c = item.content
+        ver = None
+        if c and c.versions:
+            ver = next((v for v in c.versions if v.version_number == c.current_version_number), c.versions[-1])
+        item_responses.append(
+            BulkBatchItemResponse(
+                item_id=item.item_id,
+                batch_id=item.batch_id,
+                row_number=item.row_number,
+                keyword_id=item.keyword_id,
+                original_keyword=item.original_keyword,
+                normalized_keyword=item.normalized_keyword,
+                keyword_cluster=item.keyword_cluster,
+                primary_intent=item.primary_intent,
+                secondary_intent=item.secondary_intent,
+                platform=item.platform,
+                format_id=item.format_id,
+                target_width=item.target_width,
+                target_height=item.target_height,
+                status=item.status,
+                content_id=item.content_id,
+                poster_id=item.poster_id,
+                publishing_status=item.publishing_status,
+                published_post_id=item.published_post_id,
+                external_post_id=item.external_post_id,
+                external_post_url=item.external_post_url,
+                error_message=item.error_message,
+                attempts=item.attempts,
+                created_at=item.created_at,
+                updated_at=item.updated_at,
+                category=c.category if c else None,
+                template_id=c.template_id if c else None,
+                headline=ver.headline if ver else None,
+                subheadline=ver.subheadline if ver else None,
+                description=ver.description if ver else None,
+                bullet_points=list(ver.bullet_points or []) if ver else [],
+                cta=ver.cta if ver else None,
+                secondary_message=ver.secondary_message if ver else None,
+                linkedin_caption=ver.linkedin_caption if ver else None,
+                hashtags=list(ver.hashtags or []) if ver else [],
+                raw_payload=dict(ver.raw_payload or {}) if ver else {},
+                version_id=ver.version_id if ver else None,
+                version_number=ver.version_number if ver else None,
+                output_path=item.poster.output_path if item.poster else None,
+            )
+        )
+
+    return BulkBatchDetailResponse(
+        batch_id=batch.batch_id,
+        source_filename=batch.source_filename,
+        sheet_name=batch.sheet_name,
+        total_rows=batch.total_rows,
+        completed_rows=batch.completed_rows,
+        failed_rows=batch.failed_rows,
+        status=batch.status,
+        created_at=batch.created_at,
+        completed_at=batch.completed_at,
+        is_active=batch.is_active,
+        brand_context=dict(batch.brand_context or {}),
+        items=item_responses,
+    )
+
+
+def create_batch_with_items(db: Session, payload: BulkBatchStartRequest) -> BulkBatchDetailResponse:
+    # Deactivate prior active batches when intentionally starting a new batch
+    prior_active = db.execute(
+        select(BulkGenerationBatch).where(BulkGenerationBatch.is_active.is_(True))
+    ).scalars().all()
+    for b in prior_active:
+        b.is_active = False
+
+    batch = BulkGenerationBatch(
+        source_filename=payload.source_filename,
+        sheet_name=payload.sheet_name,
+        total_rows=len(payload.items),
+        completed_rows=0,
+        failed_rows=0,
+        status="running",
+        brand_context=payload.brand_context or {},
+        is_active=True,
+    )
+    db.add(batch)
+    db.flush()
+
+    seen_kw = set()
+    for row in payload.items:
+        if row.keyword_id in seen_kw:
+            continue
+        seen_kw.add(row.keyword_id)
+        db.add(
+            BulkBatchItem(
+                batch_id=batch.batch_id,
+                row_number=row.row_number,
+                keyword_id=row.keyword_id,
+                original_keyword=row.original_keyword,
+                normalized_keyword=row.normalized_keyword,
+                keyword_cluster=row.keyword_cluster,
+                primary_intent=row.primary_intent,
+                secondary_intent=row.secondary_intent,
+                platform=row.platform,
+                format_id=row.format_id,
+                target_width=row.target_width,
+                target_height=row.target_height,
+                status="pending",
+                publishing_status="ready",
+            )
+        )
+
+    batch.total_rows = len(seen_kw)
+    db.commit()
+    db.refresh(batch)
+    return _serialize_batch_detail(db, batch)
+
+
+def get_batch_detail(db: Session, batch_id: UUID) -> BulkBatchDetailResponse:
+    batch = db.get(BulkGenerationBatch, batch_id)
+    if not batch:
+        raise HTTPException(status_code=404, detail="Bulk batch not found")
+    return _serialize_batch_detail(db, batch)
+
+
+def get_active_batch_detail(db: Session) -> Optional[BulkBatchDetailResponse]:
+    batch = db.execute(
+        select(BulkGenerationBatch)
+        .where(BulkGenerationBatch.is_active.is_(True))
+        .order_by(BulkGenerationBatch.created_at.desc())
+        .limit(1)
+    ).scalar_one_or_none()
+    if not batch:
+        return None
+    return _serialize_batch_detail(db, batch)
+
+
+def clear_active_batch(db: Session, batch_id: UUID) -> BulkGenerationBatch:
+    batch = db.get(BulkGenerationBatch, batch_id)
+    if not batch:
+        raise HTTPException(status_code=404, detail="Bulk batch not found")
+    batch.is_active = False
+    batch.updated_at = datetime.now(timezone.utc)
+    db.commit()
+    db.refresh(batch)
+    return batch
+
+
+def stop_batch(db: Session, batch_id: UUID, worker_alive: bool = False) -> BulkBatchDetailResponse:
+    batch = db.get(BulkGenerationBatch, batch_id)
+    if not batch:
+        raise HTTPException(status_code=404, detail="Bulk batch not found")
+    items = db.execute(
+        select(BulkBatchItem).where(BulkBatchItem.batch_id == batch_id)
+    ).scalars().all()
+    has_pending_or_proc = any(i.status in ("pending", "processing") for i in items)
+    if has_pending_or_proc:
+        has_processing = any(i.status == "processing" for i in items)
+        batch.status = "stopping" if (worker_alive and has_processing) else "stopped"
+        batch.is_active = True
+        batch.updated_at = datetime.now(timezone.utc)
+        db.commit()
+    return _serialize_batch_detail(db, batch)
+
+
+def resume_batch(db: Session, batch_id: UUID) -> BulkBatchDetailResponse:
+    batch = db.get(BulkGenerationBatch, batch_id)
+    if not batch:
+        raise HTTPException(status_code=404, detail="Bulk batch not found")
+    items = db.execute(
+        select(BulkBatchItem).where(BulkBatchItem.batch_id == batch_id)
+    ).scalars().all()
+    has_pending = any(i.status in ("pending", "processing") for i in items)
+    if has_pending:
+        batch.status = "running"
+        batch.is_active = True
+        batch.completed_at = None
+        batch.updated_at = datetime.now(timezone.utc)
+        db.commit()
+    return _serialize_batch_detail(db, batch)
+
+
+def requeue_failed_items(db: Session, batch_id: UUID) -> BulkBatchDetailResponse:
+    batch = db.get(BulkGenerationBatch, batch_id)
+    if not batch:
+        raise HTTPException(status_code=404, detail="Bulk batch not found")
+    items = db.execute(
+        select(BulkBatchItem).where(
+            BulkBatchItem.batch_id == batch_id,
+            BulkBatchItem.status == "failed",
+        )
+    ).scalars().all()
+    for it in items:
+        it.status = "pending"
+        it.error_message = None
+        it.updated_at = datetime.now(timezone.utc)
+    batch.failed_rows = 0
+    batch.status = "running"
+    batch.is_active = True
+    batch.completed_at = None
+    batch.updated_at = datetime.now(timezone.utc)
+    db.commit()
+    return _serialize_batch_detail(db, batch)
+
+
+def get_workspace_setting(db: Session, key: str) -> Optional[WorkspaceSetting]:
+    return db.get(WorkspaceSetting, key)
+
+
+def upsert_workspace_setting(db: Session, key: str, value: dict) -> WorkspaceSetting:
+    row = db.get(WorkspaceSetting, key)
+    if row is None:
+        row = WorkspaceSetting(
+            setting_key=key,
+            setting_value=dict(value or {}),
+            updated_at=datetime.now(timezone.utc),
+        )
+        db.add(row)
+    else:
+        row.setting_value = dict(value or {})
+        row.updated_at = datetime.now(timezone.utc)
+    db.commit()
+    db.refresh(row)
+    return row

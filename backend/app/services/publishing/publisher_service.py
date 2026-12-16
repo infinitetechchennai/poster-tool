@@ -11,6 +11,8 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any, Awaitable, Callable, Dict, List, Optional
 
+import httpx
+
 from backend.app.config.settings import settings
 from backend.app.services.google_business.api_client import (
     GoogleBusinessAPIClient,
@@ -26,7 +28,52 @@ from backend.app.services.publishing.repository import PublishingRepository, pub
 logger = logging.getLogger(__name__)
 
 LINKEDIN_PLATFORM = "linkedin"
+INSTAGRAM_PLATFORM = "instagram"
+FACEBOOK_PLATFORM = "facebook"
+TWITTER_PLATFORM = "twitter"
 GOOGLE_PLATFORM = "google_business_profile"
+
+PLATFORM_REQUIREMENTS: Dict[str, Dict[str, Any]] = {
+    "linkedin": {
+        "name": "LinkedIn",
+        "api": "LinkedIn Posts & Images REST API (/rest/images, /rest/posts)",
+        "oauth_scopes": ["openid", "profile", "w_member_social", "w_organization_social"],
+        "env_vars": ["LINKEDIN_CLIENT_ID", "LINKEDIN_CLIENT_SECRET"],
+    },
+    "instagram": {
+        "name": "Instagram",
+        "api": "Meta Instagram Graph API (/{ig_user_id}/media, /{ig_user_id}/media_publish)",
+        "oauth_scopes": ["instagram_basic", "instagram_content_publish", "pages_show_list"],
+        "env_vars": ["META_APP_ID", "META_APP_SECRET", "PUBLIC_BASE_URL"],
+    },
+    "facebook": {
+        "name": "Facebook",
+        "api": "Meta Pages Graph API (/{page_id}/photos)",
+        "oauth_scopes": ["pages_manage_posts", "pages_read_engagement"],
+        "env_vars": ["META_APP_ID", "META_APP_SECRET"],
+    },
+    "twitter": {
+        "name": "X (Twitter)",
+        "api": "X API v2 + v1.1 Media Upload (media/upload.json, /2/tweets)",
+        "oauth_scopes": ["tweet.read", "tweet.write", "users.read", "offline.access"],
+        "env_vars": ["X_CLIENT_ID", "X_CLIENT_SECRET"],
+    },
+}
+
+
+def normalize_platform_key(raw: Optional[str]) -> str:
+    low = (raw or "").strip().lower()
+    if low in ("x", "x (twitter)", "twitter", "x/twitter"):
+        return TWITTER_PLATFORM
+    if low in ("ig", "instagram"):
+        return INSTAGRAM_PLATFORM
+    if low in ("fb", "facebook"):
+        return FACEBOOK_PLATFORM
+    if low in ("li", "linkedin"):
+        return LINKEDIN_PLATFORM
+    if low in ("google", "gbp", "google_business_profile", "google business profile"):
+        return GOOGLE_PLATFORM
+    return low
 
 
 def compute_overall_status(platforms: List[str], platform_statuses: Dict[str, Dict[str, Any]]) -> str:
@@ -60,14 +107,69 @@ class MultiPlatformPublisher:
         self.linkedin_publisher = linkedin_publisher or self._default_linkedin_publisher
 
     async def _default_linkedin_publisher(self, post: Dict[str, Any]) -> Dict[str, Any]:
-        """
-        Preserves existing LinkedIn Auto Poster behavior without altering LinkedIn logic.
-        """
-        return {
-            "external_post_id": f"li_{post['post_id']}",
-            "external_post_url": None,
-            "mode": "existing_linkedin_studio",
+        """Publishes to LinkedIn via the official REST API using stored OAuth credentials."""
+        conn = self.repo.get_connection(LINKEDIN_PLATFORM)
+        token = conn.get("access_token") if conn else None
+        author_urn = conn.get("account_id") if conn else None
+        if not conn or conn.get("status") != "connected" or not token or not author_urn:
+            raise RuntimeError(
+                "LinkedIn account is not connected. Configure LINKEDIN_CLIENT_ID / LINKEDIN_CLIENT_SECRET "
+                "and authorize a LinkedIn profile/page (w_member_social / w_organization_social)."
+            )
+
+        resolved_img = self._resolve_image_for_google(post.get("image_url"))
+        headers = {
+            "Authorization": f"Bearer {token}",
+            "LinkedIn-Version": "202405",
+            "X-Restli-Protocol-Version": "2.0.0",
         }
+        image_urn: Optional[str] = None
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            if resolved_img["local_path"] and os.path.isfile(resolved_img["local_path"]):
+                init_resp = await client.post(
+                    "https://api.linkedin.com/rest/images?action=initializeUpload",
+                    headers={**headers, "Content-Type": "application/json"},
+                    json={"initializeUploadRequest": {"owner": author_urn}},
+                )
+                if init_resp.status_code not in (200, 201):
+                    raise RuntimeError(f"LinkedIn image upload init failed ({init_resp.status_code}): {init_resp.text[:250]}")
+                init_val = init_resp.json().get("value", {})
+                upload_url = init_val.get("uploadUrl")
+                image_urn = init_val.get("image")
+                if upload_url:
+                    with open(resolved_img["local_path"], "rb") as img_f:
+                        put_resp = await client.put(
+                            upload_url,
+                            content=img_f.read(),
+                            headers={"Authorization": f"Bearer {token}", "Content-Type": "image/png"},
+                        )
+                    if put_resp.status_code not in (200, 201):
+                        raise RuntimeError(f"LinkedIn image binary upload failed ({put_resp.status_code})")
+
+            post_body: Dict[str, Any] = {
+                "author": author_urn,
+                "commentary": post.get("content", ""),
+                "visibility": "PUBLIC",
+                "distribution": {"feedDistribution": "MAIN_FEED", "targetEntities": [], "thirdPartyDistributionChannels": []},
+                "lifecycleState": "PUBLISHED",
+                "isReshareDisabledByAuthor": False,
+            }
+            if image_urn:
+                post_body["content"] = {"media": {"title": post.get("title") or "PostCraft AI", "id": image_urn}}
+
+            resp = await client.post(
+                "https://api.linkedin.com/rest/posts",
+                headers={**headers, "Content-Type": "application/json"},
+                json=post_body,
+            )
+            if resp.status_code not in (200, 201):
+                raise RuntimeError(f"LinkedIn post publish failed ({resp.status_code}): {resp.text[:250]}")
+            post_urn = resp.headers.get("x-restli-id") or resp.json().get("id") if resp.content else resp.headers.get("x-restli-id")
+            return {
+                "external_post_id": post_urn,
+                "external_post_url": f"https://www.linkedin.com/feed/update/{post_urn}" if post_urn else None,
+                "mode": "linkedin_rest_api",
+            }
 
     def _resolve_image_for_google(self, image_url: Optional[str]) -> Dict[str, Optional[str]]:
         """
@@ -144,6 +246,12 @@ class MultiPlatformPublisher:
                 await self._publish_linkedin(post)
             elif platform == GOOGLE_PLATFORM:
                 await self._publish_google(post)
+            elif platform == FACEBOOK_PLATFORM:
+                await self._publish_facebook(post)
+            elif platform == INSTAGRAM_PLATFORM:
+                await self._publish_instagram(post)
+            elif platform == TWITTER_PLATFORM:
+                await self._publish_twitter(post)
             else:
                 self.repo.upsert_platform_status(
                     post_id,
@@ -235,6 +343,162 @@ class MultiPlatformPublisher:
                 status="failed",
                 error_message=f"Unexpected error publishing to Google Business Profile: {exc}",
                 error_code="UNEXPECTED_ERROR",
+            )
+
+    async def _publish_facebook(self, post: Dict[str, Any]) -> None:
+        post_id = post["post_id"]
+        try:
+            conn = self.repo.get_connection(FACEBOOK_PLATFORM)
+            token = conn.get("access_token") if conn else None
+            page_id = conn.get("account_id") if conn else None
+            if not conn or conn.get("status") != "connected" or not token or not page_id:
+                raise RuntimeError(
+                    "Facebook Page is not connected. Configure META_APP_ID / META_APP_SECRET "
+                    "and authorize a Facebook Page with pages_manage_posts permission."
+                )
+            resolved_img = self._resolve_image_for_google(post.get("image_url"))
+            async with httpx.AsyncClient(timeout=30.0) as client:
+                if resolved_img["local_path"] and os.path.isfile(resolved_img["local_path"]):
+                    with open(resolved_img["local_path"], "rb") as img_f:
+                        resp = await client.post(
+                            f"https://graph.facebook.com/v19.0/{page_id}/photos",
+                            data={"caption": post.get("content", ""), "access_token": token},
+                            files={"source": ("poster.png", img_f, "image/png")},
+                        )
+                else:
+                    resp = await client.post(
+                        f"https://graph.facebook.com/v19.0/{page_id}/feed",
+                        data={"message": post.get("content", ""), "access_token": token},
+                    )
+                if resp.status_code not in (200, 201):
+                    raise RuntimeError(f"Facebook Graph API error ({resp.status_code}): {resp.text[:250]}")
+                data = resp.json()
+                ext_id = data.get("post_id") or data.get("id")
+                self.repo.upsert_platform_status(
+                    post_id,
+                    FACEBOOK_PLATFORM,
+                    status="published",
+                    external_post_id=ext_id,
+                    external_post_url=f"https://www.facebook.com/{ext_id}" if ext_id else None,
+                    formatted_payload={"caption": post.get("content")},
+                    published_at=datetime.now(timezone.utc),
+                    error_message=None,
+                    error_code=None,
+                )
+        except Exception as exc:
+            self.repo.upsert_platform_status(
+                post_id,
+                FACEBOOK_PLATFORM,
+                status="failed",
+                error_message=str(exc),
+                error_code="FACEBOOK_PUBLISH_ERROR",
+            )
+
+    async def _publish_instagram(self, post: Dict[str, Any]) -> None:
+        post_id = post["post_id"]
+        try:
+            conn = self.repo.get_connection(INSTAGRAM_PLATFORM)
+            token = conn.get("access_token") if conn else None
+            ig_user_id = conn.get("account_id") if conn else None
+            if not conn or conn.get("status") != "connected" or not token or not ig_user_id:
+                raise RuntimeError(
+                    "Instagram Business account is not connected. Configure META_APP_ID / META_APP_SECRET "
+                    "and authorize an Instagram Business account (instagram_basic, instagram_content_publish)."
+                )
+            resolved_img = self._resolve_image_for_google(post.get("image_url"))
+            public_url = resolved_img.get("public_url") or ""
+            if not public_url.startswith("https://"):
+                raise RuntimeError(
+                    "Instagram Graph API requires a publicly reachable HTTPS image_url (configure PUBLIC_BASE_URL)."
+                )
+            async with httpx.AsyncClient(timeout=30.0) as client:
+                c_resp = await client.post(
+                    f"https://graph.facebook.com/v19.0/{ig_user_id}/media",
+                    data={"image_url": public_url, "caption": post.get("content", ""), "access_token": token},
+                )
+                if c_resp.status_code not in (200, 201):
+                    raise RuntimeError(f"Instagram container creation failed ({c_resp.status_code}): {c_resp.text[:250]}")
+                creation_id = c_resp.json().get("id")
+                p_resp = await client.post(
+                    f"https://graph.facebook.com/v19.0/{ig_user_id}/media_publish",
+                    data={"creation_id": creation_id, "access_token": token},
+                )
+                if p_resp.status_code not in (200, 201):
+                    raise RuntimeError(f"Instagram media_publish failed ({p_resp.status_code}): {p_resp.text[:250]}")
+                media_id = p_resp.json().get("id")
+                self.repo.upsert_platform_status(
+                    post_id,
+                    INSTAGRAM_PLATFORM,
+                    status="published",
+                    external_post_id=media_id,
+                    external_post_url=None,
+                    formatted_payload={"image_url": public_url, "caption": post.get("content")},
+                    published_at=datetime.now(timezone.utc),
+                    error_message=None,
+                    error_code=None,
+                )
+        except Exception as exc:
+            self.repo.upsert_platform_status(
+                post_id,
+                INSTAGRAM_PLATFORM,
+                status="failed",
+                error_message=str(exc),
+                error_code="INSTAGRAM_PUBLISH_ERROR",
+            )
+
+    async def _publish_twitter(self, post: Dict[str, Any]) -> None:
+        post_id = post["post_id"]
+        try:
+            conn = self.repo.get_connection(TWITTER_PLATFORM)
+            token = conn.get("access_token") if conn else None
+            if not conn or conn.get("status") != "connected" or not token:
+                raise RuntimeError(
+                    "X (Twitter) account is not connected. Configure X_CLIENT_ID / X_CLIENT_SECRET "
+                    "and authorize an X account with tweet.write and users.read permissions."
+                )
+            resolved_img = self._resolve_image_for_google(post.get("image_url"))
+            media_id: Optional[str] = None
+            async with httpx.AsyncClient(timeout=30.0) as client:
+                if resolved_img["local_path"] and os.path.isfile(resolved_img["local_path"]):
+                    with open(resolved_img["local_path"], "rb") as img_f:
+                        m_resp = await client.post(
+                            "https://upload.twitter.com/1.1/media/upload.json",
+                            headers={"Authorization": f"Bearer {token}"},
+                            files={"media": ("poster.png", img_f, "image/png")},
+                        )
+                    if m_resp.status_code not in (200, 201):
+                        raise RuntimeError(f"X media upload failed ({m_resp.status_code}): {m_resp.text[:250]}")
+                    media_id = m_resp.json().get("media_id_string")
+
+                payload: Dict[str, Any] = {"text": (post.get("content") or "")[:280]}
+                if media_id:
+                    payload["media"] = {"media_ids": [media_id]}
+                t_resp = await client.post(
+                    "https://api.twitter.com/2/tweets",
+                    headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+                    json=payload,
+                )
+                if t_resp.status_code not in (200, 201):
+                    raise RuntimeError(f"X tweet creation failed ({t_resp.status_code}): {t_resp.text[:250]}")
+                tweet_id = t_resp.json().get("data", {}).get("id")
+                self.repo.upsert_platform_status(
+                    post_id,
+                    TWITTER_PLATFORM,
+                    status="published",
+                    external_post_id=tweet_id,
+                    external_post_url=f"https://x.com/i/web/status/{tweet_id}" if tweet_id else None,
+                    formatted_payload=payload,
+                    published_at=datetime.now(timezone.utc),
+                    error_message=None,
+                    error_code=None,
+                )
+        except Exception as exc:
+            self.repo.upsert_platform_status(
+                post_id,
+                TWITTER_PLATFORM,
+                status="failed",
+                error_message=str(exc),
+                error_code="TWITTER_PUBLISH_ERROR",
             )
 
 

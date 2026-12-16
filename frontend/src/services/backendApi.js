@@ -424,10 +424,14 @@ export const backendApi = {
     return await res.json();
   },
 
-  async listPostersV2(contentId = null, limit = 50) {
+  async listPostersV2(contentId = null, limit = 50, filters = {}) {
     try {
       const qs = new URLSearchParams({ limit: String(limit) });
       if (contentId) qs.set('content_id', contentId);
+      if (filters.platform) qs.set('platform', filters.platform);
+      if (filters.batch_id) qs.set('batch_id', filters.batch_id);
+      if (filters.publishing_status) qs.set('publishing_status', filters.publishing_status);
+      if (filters.source_mode) qs.set('source_mode', filters.source_mode);
       const res = await fetch(`/api/v2/posters?${qs.toString()}`);
       if (!res.ok) throw new Error(`Failed to list v2 posters: ${res.status}`);
       return await res.json();
@@ -435,5 +439,152 @@ export const backendApi = {
       console.warn('Could not list v2 posters:', err);
       return [];
     }
+  },
+
+  async startBulkBatchV2(startPayload) {
+    const res = await fetch('/api/v2/batches/start', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(startPayload),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.detail || 'Failed to start bulk batch');
+    }
+    return await res.json();
+  },
+
+  async getActiveBulkBatchV2() {
+    try {
+      const res = await fetch('/api/v2/batches/active');
+      if (!res.ok) return null;
+      return await res.json();
+    } catch {
+      return null;
+    }
+  },
+
+  async getBulkBatchDetailV2(batchId) {
+    const res = await fetch(`/api/v2/batches/${encodeURIComponent(batchId)}`);
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.detail || 'Failed to load bulk batch');
+    }
+    return await res.json();
+  },
+
+  async stopBulkBatchV2(batchId) {
+    const res = await fetch(`/api/v2/batches/${encodeURIComponent(batchId)}/stop`, {
+      method: 'POST',
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.detail || 'Failed to stop batch');
+    }
+    return await res.json();
+  },
+
+  async resumeBulkBatchV2(batchId) {
+    const res = await fetch(`/api/v2/batches/${encodeURIComponent(batchId)}/resume`, {
+      method: 'POST',
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.detail || 'Failed to resume batch');
+    }
+    return await res.json();
+  },
+
+  async retryFailedBulkBatchV2(batchId) {
+    const res = await fetch(`/api/v2/batches/${encodeURIComponent(batchId)}/retry-failed`, {
+      method: 'POST',
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.detail || 'Failed to retry failed items');
+    }
+    return await res.json();
+  },
+
+  async clearActiveBulkBatchV2(batchId) {
+    const res = await fetch(`/api/v2/batches/${encodeURIComponent(batchId)}/clear`, {
+      method: 'POST',
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.detail || 'Failed to clear active batch');
+    }
+    return await res.json();
+  },
+
+  async getPublishingPlatformsStatus() {
+    try {
+      const res = await fetch('/api/publishing/platforms/status');
+      if (!res.ok) return { platforms: {} };
+      return await res.json();
+    } catch {
+      return { platforms: {} };
+    }
+  },
+
+  async getWorkspaceSettingV2(key) {
+    try {
+      const res = await fetch(`/api/v2/settings/${encodeURIComponent(key)}`);
+      if (!res.ok) return null;
+      return await res.json();
+    } catch {
+      return null;
+    }
+  },
+
+  async saveWorkspaceSettingV2(key, settingValue) {
+    const res = await fetch(`/api/v2/settings/${encodeURIComponent(key)}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ setting_value: settingValue || {} }),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.detail || `Failed to save ${key} settings`);
+    }
+    return await res.json();
+  },
+
+  async uploadBrandLogoV2(file) {
+    const fd = new FormData();
+    fd.append('file', file);
+    const res = await fetch('/api/v2/brand/logo', {
+      method: 'POST',
+      body: fd,
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.detail || 'Logo upload failed');
+    }
+    return await res.json();
+  },
+
+  async publishBatchItem(itemId, isRetry = false) {
+    const res = await fetch(`/api/publishing/batch-items/${encodeURIComponent(itemId)}/publish?is_retry=${isRetry ? 'true' : 'false'}`, {
+      method: 'POST',
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(data.detail || `Publishing failed (${res.status})`);
+    }
+    return data;
+  },
+
+  async publishBatchItems(batchId, itemIds = null) {
+    const res = await fetch(`/api/publishing/batches/${encodeURIComponent(batchId)}/publish`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ item_ids: itemIds }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(data.detail || `Bulk publish failed (${res.status})`);
+    }
+    return data;
   }
 };

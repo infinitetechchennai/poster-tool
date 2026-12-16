@@ -31,21 +31,71 @@ import { renderPostToCanvas } from '../services/imageRenderer';
 import { DESIGN_STYLES, COLOR_PALETTES, IMAGE_DIMENSIONS } from '../utils/designTemplates';
 import { exportService } from '../services/exportService';
 import { storageService } from '../services/storageService';
+import { backendApi } from '../services/backendApi';
 import PostCard from '../components/PostCard';
 import ExcelBulkWorkflow from '../components/ExcelBulkWorkflow';
+
+const TEXT_TOPICS_WORKSPACE_KEY = 'postcraft_text_topics_workspace';
+const BULK_MODE_KEY = 'postcraft_bulk_mode';
+
+function readTextTopicsWorkspace() {
+  try {
+    const raw = localStorage.getItem(TEXT_TOPICS_WORKSPACE_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+function normalizePosterPath(rawPath) {
+  if (!rawPath) return '';
+  if (rawPath.includes('output_posters/') && !rawPath.startsWith('/output_posters/')) {
+    return `/output_posters/${rawPath.split('output_posters/')[1].replace(/^\/+/, '')}`;
+  }
+  return rawPath;
+}
 
 export default function BulkGenerator({
   brand,
   appSettings,
   onShowToast,
   onOpenInEditor,
-  initialBulkText = ''
+  initialBulkText = '',
+  activeBatch = null,
+  onBatchUpdated,
+  onRefreshSavedCount,
 }) {
-  const [bulkMode, setBulkMode] = useState('text'); // 'text' | 'excel'
-  const [inputText, setInputText] = useState(initialBulkText || BULK_SAMPLE_TOPICS);
+  const [bulkMode, setBulkMode] = useState(() => {
+    if (activeBatch?.status === 'running' || activeBatch?.status === 'stopping') return 'excel';
+    try {
+      const savedMode = localStorage.getItem(BULK_MODE_KEY);
+      if (savedMode === 'text' || savedMode === 'excel') return savedMode;
+    } catch {
+      // ignore
+    }
+    return activeBatch?.is_active ? 'excel' : 'text';
+  });
+
+  useEffect(() => {
+    if (activeBatch?.status === 'running' || activeBatch?.status === 'stopping') {
+      setBulkMode('excel');
+    }
+  }, [activeBatch?.batch_id, activeBatch?.status]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(BULK_MODE_KEY, bulkMode);
+    } catch {
+      // ignore
+    }
+  }, [bulkMode]);
+
+  const savedWorkspace = useRef(readTextTopicsWorkspace()).current;
+  const [inputText, setInputText] = useState(initialBulkText || savedWorkspace?.inputText || BULK_SAMPLE_TOPICS);
   const [isGenerating, setIsGenerating] = useState(false);
   const [progress, setProgress] = useState({ current: 0, total: 0, status: '', step: '' });
   const [generatedPosts, setGeneratedPosts] = useState([]);
+  const [isRestoringTextPosts, setIsRestoringTextPosts] = useState(false);
   const [isZipping, setIsZipping] = useState(false);
   const [previewModalPost, setPreviewModalPost] = useState(null);
   const [editModalPost, setEditModalPost] = useState(null);
@@ -54,10 +104,79 @@ export default function BulkGenerator({
   const [isModalImageLoading, setIsModalImageLoading] = useState(false);
 
   // Batch design settings
-  const [batchStyle, setBatchStyle] = useState('diverse'); // 'diverse' or specific style ID
-  const [batchFormat, setBatchFormat] = useState(brand?.preferredFormat || 'linkedin-square');
-  const [batchPalette, setBatchPalette] = useState('diverse');
-  const [generateAiImages, setGenerateAiImages] = useState(true);
+  const [batchStyle, setBatchStyle] = useState(savedWorkspace?.batchStyle || 'diverse'); // 'diverse' or specific style ID
+  const [batchFormat, setBatchFormat] = useState(savedWorkspace?.batchFormat || brand?.preferredFormat || 'linkedin-square');
+  const [batchPalette, setBatchPalette] = useState(savedWorkspace?.batchPalette || 'diverse');
+  const [generateAiImages, setGenerateAiImages] = useState(
+    typeof savedWorkspace?.generateAiImages === 'boolean' ? savedWorkspace.generateAiImages : true
+  );
+
+  // Persist Text Topics workspace inputs & settings across refresh
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        TEXT_TOPICS_WORKSPACE_KEY,
+        JSON.stringify({ inputText, batchStyle, batchFormat, batchPalette, generateAiImages })
+      );
+    } catch {
+      // ignore
+    }
+  }, [inputText, batchStyle, batchFormat, batchPalette, generateAiImages]);
+
+  // Restore persisted Text Topics posters from PostgreSQL on mount
+  useEffect(() => {
+    let active = true;
+    setIsRestoringTextPosts(true);
+    backendApi
+      .listPostersV2(null, 200, { source_mode: 'text_topics' })
+      .then((rows) => {
+        if (!active || !Array.isArray(rows)) return;
+        const restored = rows.map((vp) => {
+          const rp = vp.raw_payload || {};
+          return {
+            ...rp,
+            id: vp.poster_id,
+            contentId: vp.content_id,
+            currentVersionId: vp.version_id,
+            sourceMode: vp.source_mode || 'text_topics',
+            topic: vp.original_keyword || rp.topic || vp.headline || 'Topic',
+            category: vp.category || rp.category || 'services',
+            categoryName: rp.categoryName || vp.category || 'Services',
+            headline: vp.headline || rp.headline || '',
+            subheadline: vp.subheadline || rp.subheadline || '',
+            description: vp.description || rp.description || '',
+            points: Array.isArray(vp.points) && vp.points.length ? vp.points : (rp.points || []),
+            keyPoints: Array.isArray(vp.points) && vp.points.length ? vp.points : (rp.keyPoints || []),
+            cta: vp.cta || rp.cta || '',
+            secondaryMessage: vp.secondary_message || rp.secondaryMessage || '',
+            caption: vp.linkedin_caption || rp.caption || '',
+            hashtags: Array.isArray(vp.hashtags) && vp.hashtags.length ? vp.hashtags : (rp.hashtags || []),
+            styleId: vp.template_id || rp.styleId || 'signature-orange-1080',
+            formatId: vp.format_id || rp.formatId || 'instagram-square',
+            dataUrl: normalizePosterPath(vp.output_path),
+            output_path: normalizePosterPath(vp.output_path),
+            dimensionsWidth: vp.dimensions_width,
+            dimensionsHeight: vp.dimensions_height,
+            createdAt: vp.rendered_at,
+          };
+        });
+        setGeneratedPosts((prev) => {
+          const seen = new Set(restored.map((r) => r.id));
+          const merged = [...restored];
+          for (const p of prev) {
+            if (!seen.has(p.id)) merged.push(p);
+          }
+          return merged;
+        });
+      })
+      .catch((err) => console.warn('Could not restore Text Topics posters:', err))
+      .finally(() => {
+        if (active) setIsRestoringTextPosts(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   // Modal Canvas reference for live preview
   const modalCanvasRef = useRef(null);
@@ -195,21 +314,102 @@ export default function BulkGenerator({
     });
 
     const dataUrl = offscreenCanvas.toDataURL('image/png', 0.9);
+    const fmtSpec = IMAGE_DIMENSIONS[batchFormat] || { width: offscreenCanvas.width || 1080, height: offscreenCanvas.height || 1080, name: 'Instagram' };
+    const platformName = fmtSpec.name?.toLowerCase().includes('linkedin')
+      ? 'LinkedIn'
+      : fmtSpec.name?.toLowerCase().includes('facebook')
+        ? 'Facebook'
+        : fmtSpec.name?.toLowerCase().includes('x') || fmtSpec.name?.toLowerCase().includes('twitter')
+          ? 'X (Twitter)'
+          : 'Instagram';
 
-    return {
+    const rawRecord = {
       ...content,
       id: `bulk_${Date.now()}_${index}_${Math.random().toString(36).substr(2, 4)}`,
+      topic: topicStr,
       styleId: style.id,
       formatId: batchFormat,
       colorPaletteId: palette.id,
       bgPattern: pattern,
+      platform: platformName,
+      sourceMode: 'text_topics',
+      dimensionsWidth: offscreenCanvas.width || fmtSpec.width || 1080,
+      dimensionsHeight: offscreenCanvas.height || fmtSpec.height || 1080,
       dataUrl,
       createdAt: new Date().toISOString()
     };
+
+    return await persistTextTopicPoster(rawRecord);
   };
 
   /**
-   * Bulk generate all posts
+   * Persist a Text Topics generated post + PNG to PostgreSQL v2 idempotently
+   */
+  const persistTextTopicPoster = async (postRecord) => {
+    if (postRecord.contentId && postRecord.id && !String(postRecord.id).startsWith('bulk_')) {
+      return postRecord;
+    }
+    try {
+      let contentId = postRecord.contentId;
+      let versionId = postRecord.currentVersionId;
+      if (!contentId) {
+        const cleanRaw = { ...postRecord };
+        delete cleanRaw.dataUrl;
+        const created = await backendApi.createContentV2({
+          source_mode: 'text_topics',
+          topic: postRecord.topic || postRecord.headline || 'Text Topic',
+          category: postRecord.category || 'services',
+          template_id: postRecord.styleId || 'signature-orange-1080',
+          platform: postRecord.platform || 'Instagram',
+          format_id: postRecord.formatId || 'instagram-square',
+          initial_version: {
+            origin: 'ai_generated',
+            model_used: postRecord.model_used || null,
+            headline: postRecord.headline || postRecord.topic || 'Generated Poster',
+            subheadline: postRecord.subheadline || postRecord.sectionHeading || '',
+            description: postRecord.description || '',
+            bullet_points: Array.isArray(postRecord.points) ? postRecord.points : (Array.isArray(postRecord.keyPoints) ? postRecord.keyPoints : []),
+            cta: postRecord.cta || '',
+            secondary_message: postRecord.secondaryMessage || postRecord.keyMessage || '',
+            linkedin_caption: postRecord.caption || '',
+            hashtags: Array.isArray(postRecord.hashtags) ? postRecord.hashtags : [],
+            raw_payload: cleanRaw,
+            change_summary: 'Text Topics bulk generation (v1)',
+          },
+        });
+        contentId = created.content_id;
+        versionId = created.versions?.[0]?.version_id || null;
+      }
+
+      const savedPoster = await backendApi.savePosterV2({
+        content_id: contentId,
+        version_id: versionId,
+        render_engine: 'canvas_web',
+        output_format: 'png',
+        data_url: postRecord.dataUrl,
+        dimensions_width: postRecord.dimensionsWidth || 1080,
+        dimensions_height: postRecord.dimensionsHeight || 1080,
+      });
+
+      const normPath = normalizePosterPath(savedPoster.output_path);
+      return {
+        ...postRecord,
+        id: savedPoster.poster_id,
+        contentId,
+        currentVersionId: versionId,
+        sourceMode: 'text_topics',
+        dataUrl: normPath || postRecord.dataUrl,
+        output_path: normPath || postRecord.output_path,
+        createdAt: savedPoster.rendered_at || postRecord.createdAt,
+      };
+    } catch (err) {
+      console.warn('Could not persist Text Topics poster to PostgreSQL:', err);
+      return postRecord;
+    }
+  };
+
+  /**
+   * Bulk generate all posts (appending to existing persisted results)
    */
   const handleGenerateAll = async () => {
     if (topicsList.length === 0) {
@@ -219,7 +419,7 @@ export default function BulkGenerator({
 
     setIsGenerating(true);
     setProgress({ current: 0, total: topicsList.length, status: 'Initializing generation...', step: '' });
-    const results = [];
+    let newlyGeneratedCount = 0;
 
     for (let i = 0; i < topicsList.length; i++) {
       const topicStr = topicsList[i];
@@ -227,14 +427,17 @@ export default function BulkGenerator({
         current: i + 1,
         total: topicsList.length,
         status: `Post ${i + 1} of ${topicsList.length}`,
-        step: `Synthesizing copy & 3D AI visual for "${topicStr.slice(0, 32)}..."`
+        step: `Synthesizing copy & visual for "${topicStr.slice(0, 32)}..."`
       });
 
       try {
         const postRecord = await generateSinglePostRecord(topicStr, i, topicsList.length);
-        results.push(postRecord);
-        // Progressively display results so users can see completed cards immediately
-        setGeneratedPosts([...results]);
+        newlyGeneratedCount++;
+        setGeneratedPosts((prev) => {
+          const exists = prev.some((p) => p.id === postRecord.id);
+          return exists ? prev : [postRecord, ...prev];
+        });
+        onRefreshSavedCount?.();
       } catch (err) {
         console.error(`Error generating post for "${topicStr}":`, err);
       }
@@ -243,7 +446,7 @@ export default function BulkGenerator({
     setIsGenerating(false);
     onShowToast?.({
       type: 'success',
-      message: `Successfully synthesized ${results.length} posts with AI copy & 3D visuals!`
+      message: `Successfully synthesized and saved ${newlyGeneratedCount} posts!`
     });
   };
 
@@ -475,17 +678,61 @@ export default function BulkGenerator({
     });
 
     const updatedDataUrl = offscreenCanvas.toDataURL('image/png', 0.9);
-    const updatedPost = { ...editModalPost, dataUrl: updatedDataUrl };
+    let updatedPost = { ...editModalPost, dataUrl: updatedDataUrl };
 
-    setGeneratedPosts(prev => prev.map(p => p.id === updatedPost.id ? updatedPost : p));
+    if (updatedPost.contentId) {
+      try {
+        const ver = await backendApi.addContentVersionV2(updatedPost.contentId, {
+          origin: 'user_edited',
+          headline: updatedPost.headline || '',
+          subheadline: updatedPost.subheadline || '',
+          description: updatedPost.description || '',
+          bullet_points: Array.isArray(updatedPost.points) ? updatedPost.points : [],
+          cta: updatedPost.cta || '',
+          secondary_message: updatedPost.secondaryMessage || '',
+          linkedin_caption: updatedPost.caption || '',
+          hashtags: Array.isArray(updatedPost.hashtags) ? updatedPost.hashtags : [],
+          change_summary: 'Edited in Text Topics bulk studio',
+        });
+        const savedPoster = await backendApi.savePosterV2({
+          content_id: updatedPost.contentId,
+          version_id: ver.version_id,
+          render_engine: 'canvas_web',
+          output_format: 'png',
+          data_url: updatedDataUrl,
+          dimensions_width: offscreenCanvas.width || updatedPost.dimensionsWidth || 1080,
+          dimensions_height: offscreenCanvas.height || updatedPost.dimensionsHeight || 1080,
+        });
+        updatedPost = {
+          ...updatedPost,
+          id: savedPoster.poster_id,
+          currentVersionId: ver.version_id,
+          dataUrl: normalizePosterPath(savedPoster.output_path) || updatedDataUrl,
+        };
+        onRefreshSavedCount?.();
+      } catch (err) {
+        console.warn('Could not persist edited Text Topics post:', err);
+      }
+    }
+
+    setGeneratedPosts(prev => prev.map(p => (p.id === editModalPost.id ? updatedPost : p)));
     setEditModalPost(null);
-    onShowToast?.({ type: 'success', message: 'Post updated & re-rendered!' });
+    onShowToast?.({ type: 'success', message: 'Post updated & saved!' });
   };
 
   /**
    * Delete post from bulk list
    */
-  const handleDeletePost = (id) => {
+  const handleDeletePost = async (id) => {
+    const target = generatedPosts.find((p) => p.id === id);
+    if (target?.contentId) {
+      try {
+        await backendApi.archiveContentV2(target.contentId, true);
+        onRefreshSavedCount?.();
+      } catch (err) {
+        console.warn('Could not archive Text Topics content:', err);
+      }
+    }
     setGeneratedPosts(prev => prev.filter(p => p.id !== id));
     onShowToast?.({ type: 'info', message: 'Post removed from batch.' });
   };
@@ -520,11 +767,35 @@ export default function BulkGenerator({
     }
   };
 
-  // Save all to My Posts
-  const handleSaveAll = () => {
+  // Save all to My Posts (idempotent: avoids duplicating already-persisted posters)
+  const handleSaveAll = async () => {
     if (generatedPosts.length === 0) return;
-    generatedPosts.forEach(p => storageService.savePost(p));
-    onShowToast?.({ type: 'success', message: `Saved ${generatedPosts.length} posts to your library!` });
+    let newlyPersisted = 0;
+    const nextList = [];
+    for (const p of generatedPosts) {
+      if (p.contentId && p.id && !String(p.id).startsWith('bulk_')) {
+        nextList.push(p);
+      } else {
+        const saved = await persistTextTopicPoster(p);
+        nextList.push(saved);
+        newlyPersisted++;
+      }
+    }
+    setGeneratedPosts(nextList);
+    const existingLocal = storageService.getSavedPosts();
+    const existingIds = new Set(existingLocal.map((x) => x.id));
+    for (const p of nextList) {
+      if (!existingIds.has(p.id)) {
+        storageService.savePost(p);
+      }
+    }
+    onRefreshSavedCount?.();
+    onShowToast?.({
+      type: 'success',
+      message: newlyPersisted > 0
+        ? `Saved ${newlyPersisted} new post(s) to My Posts!`
+        : `All ${nextList.length} posts are already saved in My Posts (no duplicates created).`
+    });
   };
 
   return (
@@ -556,7 +827,13 @@ export default function BulkGenerator({
       </div>
 
       {bulkMode === 'excel' ? (
-        <ExcelBulkWorkflow brand={brand} onShowToast={onShowToast} />
+        <ExcelBulkWorkflow
+          brand={brand}
+          onShowToast={onShowToast}
+          activeBatch={activeBatch}
+          onBatchUpdated={onBatchUpdated}
+          onRefreshSavedCount={onRefreshSavedCount}
+        />
       ) : (
       <>
       {/* Top Input Box & Batch Configuration */}

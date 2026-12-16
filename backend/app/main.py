@@ -28,6 +28,11 @@ from engine.renderer import PosterRenderer
 async def lifespan(app_instance: FastAPI):
     publishing_scheduler.start()
     try:
+        from backend.app.services.bulk_job_runner import resume_active_batches_on_startup
+        resume_active_batches_on_startup()
+    except Exception:
+        pass
+    try:
         yield
     finally:
         await publishing_scheduler.stop()
@@ -636,10 +641,14 @@ def get_saved_posters(limit: int = 50):
         rows = cur.fetchall()
         posters_list = []
         for r in rows:
+            raw_path = r[2] or ""
+            norm_path = raw_path
+            if raw_path and "output_posters/" in raw_path and not raw_path.startswith("/output_posters/"):
+                norm_path = "/output_posters/" + raw_path.split("output_posters/", 1)[1].lstrip("/")
             posters_list.append({
                 "poster_id": str(r[0]),
                 "rendered_at": r[1].isoformat() if r[1] else None,
-                "output_path": r[2],
+                "output_path": norm_path,
                 "width": r[3],
                 "height": r[4],
                 "title": r[5],
@@ -809,3 +818,14 @@ def read_root():
     """Serve main web application."""
     index_file = os.path.join(settings.BASE_DIR, "static", "index.html")
     return FileResponse(index_file)
+
+
+@app.get("/{full_path:path}")
+def spa_fallback(full_path: str):
+    """Serve SPA index.html for non-API frontend routes so direct URL refresh works."""
+    if full_path.startswith(("api/", "assets/", "output_posters/", "static/", "images_ai/")):
+        raise HTTPException(status_code=404, detail="Not found")
+    index_file = os.path.join(settings.BASE_DIR, "static", "index.html")
+    if os.path.exists(index_file):
+        return FileResponse(index_file)
+    raise HTTPException(status_code=404, detail="Not found")

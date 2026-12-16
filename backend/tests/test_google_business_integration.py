@@ -89,7 +89,14 @@ def test_2_google_only_publishing_when_approved(isolated_repo):
         }
     )
 
-    publisher = MultiPlatformPublisher(repo=isolated_repo, google_client=mock_google_client)
+    mock_linkedin = AsyncMock(
+        return_value={"external_post_id": "li_mock_1", "external_post_url": "https://www.linkedin.com/feed/update/li_mock_1"}
+    )
+    publisher = MultiPlatformPublisher(
+        repo=isolated_repo,
+        google_client=mock_google_client,
+        linkedin_publisher=mock_linkedin,
+    )
     post = isolated_repo.create_post(
         {
             "title": "Custom AI Chatbots",
@@ -122,7 +129,14 @@ def test_3_simultaneous_linkedin_and_google_publishing(isolated_repo):
         return_value={"name": "accounts/123/locations/987/localPosts/gp_1", "searchUrl": "https://google.com/post/1"}
     )
 
-    publisher = MultiPlatformPublisher(repo=isolated_repo, google_client=mock_google_client)
+    mock_linkedin = AsyncMock(
+        return_value={"external_post_id": "li_mock_1", "external_post_url": "https://www.linkedin.com/feed/update/li_mock_1"}
+    )
+    publisher = MultiPlatformPublisher(
+        repo=isolated_repo,
+        google_client=mock_google_client,
+        linkedin_publisher=mock_linkedin,
+    )
     post = isolated_repo.create_post(
         {
             "title": "InfiniteTech AI",
@@ -151,7 +165,14 @@ def test_4_linkedin_success_google_failure_handled_independently(isolated_repo):
         )
     )
 
-    publisher = MultiPlatformPublisher(repo=isolated_repo, google_client=mock_google_client)
+    mock_linkedin = AsyncMock(
+        return_value={"external_post_id": "li_mock_1", "external_post_url": "https://www.linkedin.com/feed/update/li_mock_1"}
+    )
+    publisher = MultiPlatformPublisher(
+        repo=isolated_repo,
+        google_client=mock_google_client,
+        linkedin_publisher=mock_linkedin,
+    )
     post = isolated_repo.create_post(
         {
             "title": "AI Services",
@@ -207,7 +228,14 @@ def test_6_scheduled_publishing_both_platforms_and_no_duplicates(isolated_repo):
         return_value={"name": "accounts/123/locations/987/localPosts/gp_sched"}
     )
 
-    publisher = MultiPlatformPublisher(repo=isolated_repo, google_client=mock_google_client)
+    mock_linkedin = AsyncMock(
+        return_value={"external_post_id": "li_mock_1", "external_post_url": "https://www.linkedin.com/feed/update/li_mock_1"}
+    )
+    publisher = MultiPlatformPublisher(
+        repo=isolated_repo,
+        google_client=mock_google_client,
+        linkedin_publisher=mock_linkedin,
+    )
     scheduler = PublishingScheduler(repo=isolated_repo, publisher=publisher)
 
     past_time = (datetime.now(timezone.utc) - timedelta(minutes=2)).isoformat()
