@@ -349,6 +349,25 @@ def verify_database_objects(conn) -> None:
     )
 
 
+def ensure_posters_poster_content_id_nullable(conn) -> None:
+    """Ensure posters.poster_content_id allows NULL for v2 content_id/version_id posters."""
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT is_nullable
+            FROM information_schema.columns
+            WHERE table_schema = 'public'
+              AND table_name = 'posters'
+              AND column_name = 'poster_content_id';
+            """
+        )
+        row = cur.fetchone()
+        if row and row[0] == "NO":
+            logger.info("Dropping NOT NULL constraint on public.posters.poster_content_id ...")
+            cur.execute("ALTER TABLE public.posters ALTER COLUMN poster_content_id DROP NOT NULL;")
+            conn.commit()
+
+
 def init_db() -> None:
     """Coordinate PostgreSQL readiness, advisory locking, schema init, and Alembic."""
     max_retries = int(os.environ.get("DB_INIT_MAX_RETRIES", "20"))
@@ -367,6 +386,7 @@ def init_db() -> None:
         try:
             apply_base_and_publishing_sql(work_conn)
             reconcile_and_upgrade_alembic(work_conn)
+            ensure_posters_poster_content_id_nullable(work_conn)
             verify_database_objects(work_conn)
         finally:
             work_conn.close()
